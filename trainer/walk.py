@@ -3,7 +3,7 @@ import random
 
 from . import coach
 from .bots import HAND_RANK, STYLES
-from .cards import card_str, category, describe, describe_full, equity, eval7, hand_class, hand_words, num, on_board, percent
+from .cards import best_five, card_str, category, decider, describe, describe_full, equity, eval7, hand_class, hand_words, num, on_board, percent
 
 STREETS = ["preflop", "flop", "turn", "river"]
 STREET_DE = {"preflop": "Vor dem Flop", "flop": "Flop", "turn": "Turn", "river": "River"}
@@ -24,6 +24,98 @@ def localize(rec):
               "hand_name": describe(s["hand_value"]) if s.get("hand_value") is not None else None}
              for s in rec["seats"]]
     return {**rec, "seats": seats, "actions": [{**a, "name": seats[a["seat"]]["name"]} for a in rec["actions"]]}
+
+
+FOLDED_AT = {"preflop": "vor dem Flop", "flop": "auf dem Flop", "turn": "auf dem Turn", "river": "auf dem River"}
+
+
+def uncalled(invested, i):
+    """Chips of seat i nobody matched: they come back and were never part of the pot."""
+    return max(0, invested[i] - max(v for k, v in enumerate(invested) if k != i))
+
+
+def shown_pot(invested):
+    return sum(invested) - sum(uncalled(invested, i) for i in range(len(invested)))
+
+
+def real_winners(rec):
+    """Without a seat that only got its own unmatched bet back."""
+    seats = rec["seats"]
+    if not all("invested" in s and "won" in s for s in seats):
+        return rec["winners"]
+    put = [s["invested"] for s in seats]
+    return [i for i in rec["winners"] if seats[i]["won"] > uncalled(put, i)] or rec["winners"]
+
+
+def result_line(rec):
+    """The one short line at the table: who won and with what."""
+    seats = rec["seats"]
+    winners = [seats[i] for i in real_winners(rec)]
+    hero_won = any(w["is_hero"] for w in winners)
+    who = "Du gewinnst" if hero_won and len(winners) == 1 else (
+        f"{_name(winners[0])} gewinnt" if len(winners) == 1 else " und ".join(_name(w) for w in winners) + " gewinnen")
+    if not rec["showdown"]:
+        return f"{who}: alle anderen haben gepasst"
+    best = max(w["hand_value"] for w in winners)
+    if len(winners) > 1:
+        if all(w["hand_value"] == best for w in winners):
+            return f"Geteilt: {describe_full(best)}"
+        return "Pot geteilt, weil jemand All-in war"
+    others = [s["hand_value"] for s in seats if not s["folded"] and s["idx"] != winners[0]["idx"]]
+    lose = max(others, default=best)
+    text = f"{who}: {describe_full(best)}"
+    why = decider(best, lose)
+    if why:
+        return f"{text}, {why.removeprefix('Beikarte ')}" if len(text) + len(why) < 46 else text
+    longer = f"{text} schlägt {describe_full(lose)}"
+    return longer if hero_won and len(longer) <= 48 else text
+
+
+def winning_cards(rec):
+    """The winners' five cards, for the highlight at the table; none when everyone else gave up."""
+    if not rec["showdown"]:
+        return []
+    winners = [rec["seats"][i] for i in real_winners(rec)]
+    best = max(w["hand_value"] for w in winners)
+    return sorted({card_str(c) for w in winners if w["hand_value"] == best for c in best_five(w["cards"], rec["board"])})
+
+
+def result_reason(rec):
+    """One or two sentences: did the cards decide, or did everyone else give up, and which hand beat which."""
+    seats = rec["seats"]
+    hero = next(s for s in seats if s["is_hero"])
+    winners = [seats[i] for i in real_winners(rec)]
+    others = [w for w in winners if not w["is_hero"]]
+    names = " und ".join(_name(w) for w in winners)
+    verb = "gewinnen" if len(winners) > 1 else "gewinnt"
+    folded = next((a["street"] for a in rec["actions"] if a["seat"] == hero["idx"] and a["type"] == "fold"), None)
+    gave_up = f"Du hast {FOLDED_AT[folded]} gepasst. " if folded else ""
+    if not rec["showdown"]:
+        if hero in winners:
+            return "Du gewinnst: Alle anderen haben gepasst. Deine Karten spielten keine Rolle."
+        return f"{gave_up}{names} {verb}, weil alle anderen gepasst haben. Kein Aufdecken."
+    best = max(w["hand_value"] for w in winners)
+    shown = describe_full(best)
+    if folded:
+        return f"{gave_up}{names} {verb} beim Aufdecken mit {shown}."
+    if hero in winners and others:
+        if all(w["hand_value"] == hero["hand_value"] for w in others):
+            return f"Geteilt: Du und {' und '.join(_name(w) for w in others)} habt gleich starke Hände ({shown})."
+        return f"Der Pot wird geteilt, weil jemand All-in war. Du bekommst einen Teil mit {describe_full(hero['hand_value'])}."
+    if hero in winners:
+        rest = [s for s in seats if not s["folded"] and s is not hero]
+        lose = max(s["hand_value"] for s in rest)
+        mine = describe_full(hero["hand_value"])
+        why = decider(hero["hand_value"], lose)
+        if hero["hand_value"] < lose:  # a side pot only
+            return f"Du gewinnst einen Teil des Pots beim Aufdecken mit {mine}."
+        if why:
+            return f"Du gewinnst beim Aufdecken: {mine}, {why}."
+        return f"Du gewinnst beim Aufdecken: Dein Blatt ({mine}) schlägt {describe_full(lose)}."
+    why = decider(best, hero["hand_value"])
+    if why:
+        return f"{names} {verb} beim Aufdecken: {shown}, {why}."
+    return f"{names} {verb} beim Aufdecken: {shown} schlägt dein Blatt ({describe_full(hero['hand_value'])})."
 
 
 def _bb(chips, bb):
@@ -142,18 +234,10 @@ def analyze(rec, review):
         })
 
     end = []
-    winners = [seats[i] for i in rec["winners"]]
-    names = " und ".join(_name(s) for s in winners)
-    verb = "gewinnen" if len(winners) > 1 else "gewinnst" if winners[0]["is_hero"] else "gewinnt"
-    if rec["showdown"]:
-        shown = describe_full(winners[0]["hand_value"]) if winners[0].get("hand_value") is not None else ""
-        end.append(f"Aufgedeckt: {names} {verb}" + (f" mit: {shown}." if shown else "."))
-    else:
-        end.append(f"Alle anderen haben gepasst, {names} {verb} ohne Aufdecken.")
+    end.append(result_reason(rec))
     net = round(hero["net"] / bb, 1)
     end.append("Dein Stapel bleibt gleich." if net == 0 else f"Für dich: {'+' if net > 0 else ''}{num(net)} bb.")
     if fold_street is not None:
-        end.append(f"Du hast {'vor dem Flop' if fold_street == 0 else 'auf dem ' + STREET_DE[STREETS[fold_street]]} gepasst.")
         if len(full) == 5:
             end.append(f"Mit allen Tischkarten hättest du gehabt: {coach.CAT_DE[category(eval7(mine + full))]}.")
     return {"streets": streets, "end": " ".join(end), "takeaway": _takeaway(rec, review, hero, fold_street is not None)}
@@ -215,8 +299,7 @@ def replay(rec, review=None):
     for s, r in zip(seats, rec["seats"]):
         s.update(invested=r["invested"], won=r["won"], stack=r["start_stack"] - r["invested"] + r["won"], street_invested=0,
                  hand_name=describe(r["hand_value"]) if r.get("hand_value") is not None else None)
-    names = " und ".join(_name(rec["seats"][i]) for i in rec["winners"])
-    verb = "gewinnen" if len(rec["winners"]) > 1 else "gewinnst" if rec["seats"][rec["winners"][0]]["is_hero"] else "gewinnt"
-    frame(f"Ende: {names} {verb}", over=True, winners=rec["winners"], showdown=rec["showdown"],
-          runout=[card_str(c) for c in rec.get("runout") or []], pot=sum(s["invested"] for s in rec["seats"]))
+    frame(f"Ende: {result_reason(rec)}", over=True, winners=real_winners(rec), showdown=rec["showdown"],
+          line=result_line(rec), best=winning_cards(rec),
+          runout=[card_str(c) for c in rec.get("runout") or []], pot=shown_pot([s["invested"] for s in rec["seats"]]))
     return frames

@@ -108,10 +108,6 @@ h3:first-child{margin-top:0}
 .dec .math .mh{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:2px}
 .dec .math div{white-space:pre-wrap;word-break:break-word}
 .dec .math div+div{margin-top:1px}
-#glossary{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;max-width:520px}
-#glossary td:first-child{color:#cfe3ff;white-space:nowrap;vertical-align:top}
-#glossary td{font-size:12.5px}
-#help .box{max-height:90vh;overflow:auto}
 .summary{padding:8px 10px;border-radius:8px;background:#11141b;border:1px solid var(--line);margin-bottom:10px}
 .summary.bad{border-color:rgba(240,93,93,.5)}.summary.good{border-color:rgba(60,207,116,.5)}
 .minicards{display:inline-flex;gap:3px;vertical-align:middle}
@@ -166,9 +162,6 @@ svg.chart{width:100%;height:120px;background:#11141b;border:1px solid var(--line
 .coach .fixh{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:10px 0 4px}
 .coach .fix{padding:3px 0 3px 10px;border-left:3px solid var(--ok);margin:4px 0}
 
-#help{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50}
-#help .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 22px;min-width:360px}
-#help table td{padding:4px 10px}
 @media (max-width:1000px){
  html,body{height:auto;overflow:auto}
  main{display:block;height:auto}
@@ -237,9 +230,7 @@ table.facts td:last-child{text-align:right}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:60;display:flex;align-items:flex-end;justify-content:center}
 #sheet .box{background:var(--panel);border:1px solid var(--line);border-radius:14px 14px 0 0;width:100%;max-width:600px;max-height:85dvh;overflow:auto;padding:0 14px 16px}
 .sh-head{position:sticky;top:0;background:var(--panel);display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
-.sh-head button,#help-close{min-height:44px}
-#help .box{padding-top:0}
-#help-close{position:sticky;top:0;display:block;width:100%;margin-bottom:10px;z-index:2}
+.sh-head button{min-height:44px}
 #hint{position:fixed;left:8px;right:8px;top:50px;max-width:520px;margin:auto;z-index:70;background:#232835;border:1px solid var(--accent);border-radius:10px;padding:10px 14px;font-size:14px}
 #newver{position:fixed;top:0;left:0;right:0;z-index:55;margin:0;min-height:44px;background:#23304a}
 .tpreset.on{border-color:var(--accent);background:#23304a}
@@ -247,7 +238,6 @@ table.facts td:last-child{text-align:right}
 .apply button{min-height:44px}
 .apply button.primary{background:#2a4a38;border-color:var(--ok);color:var(--text)}
 #bots select.bot{width:auto;min-width:130px}
-#help-close,.mini,.presets-row button,.knobtoggle,.knobreset,.rv-buttons button,.set button,#btn-topup{min-height:44px}
 .set input[type=checkbox]{width:26px;height:26px}
 .set{min-height:44px}
 .guide summary{min-height:44px;line-height:44px}
@@ -261,7 +251,10 @@ table.facts td:last-child{text-align:right}
  #stackinfo{display:none}
  kbd{display:none}
  html,body{height:100%;overflow:hidden}
- body{--occ:min(5.8dvh,46px);--bc:min(7.8dvh,62px);--hc:min(10.6dvh,92px);--safe:env(safe-area-inset-bottom);--bar:calc(208px + var(--safe))}
+ body{--occ:min(5.8dvh,46px);--bc:min(7.8dvh,62px);--hc:min(10.6dvh,92px);--safe:env(safe-area-inset-bottom);
+  /* what the table does not need goes to the verdict box; the rest of the bar (amounts, buttons) is 108px */
+  --coach:clamp(100px,calc(100dvh - 48px - 2*var(--occ) - var(--bc) - var(--hc) - 104px - 42px - 140px - var(--safe)),230px);
+  --bar:calc(var(--coach) + 108px + var(--safe))}
  #topbar{flex-wrap:nowrap;height:48px;padding:0 6px;gap:6px;font-size:13px}
  #topbar .brand,#topbar .controls label{display:none}
  #topbar .sess{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -279,8 +272,10 @@ table.facts td:last-child{text-align:right}
  #felt{position:static;order:2;width:100%;height:calc(var(--bc) + 30px);border-radius:14px;border-width:3px;padding:3px 2px 0;background:var(--felt2);text-align:center;box-shadow:none}
  #board{gap:4px;min-height:0;height:var(--bc)}
  #board .card{width:calc((100vw - 56px)/5);max-width:80px;height:var(--bc);font-size:clamp(20px,7vw,30px)}
- #pot{margin-top:1px;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden}
+ #pot{margin-top:1px;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #pot.result{font-size:13px}
  .seat,.seat.compact{position:relative;transform:none;order:1;width:calc((100% - 15px)/4)}
+ .seat:not(.hero) .box .pos{position:relative;top:auto;right:auto}
  .seat .box,.seat.compact .box{height:calc(var(--occ) + 52px);padding:3px 1px 0;border-radius:10px;text-align:center}
  .seat .name,.seat .stack,.seat .slot{height:15px;line-height:15px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .seat .name{font-size:12px}
@@ -301,11 +296,11 @@ table.facts td:last-child{text-align:right}
  .seat.hero .card.sm{width:22vw;max-width:88px;height:var(--hc);font-size:clamp(26px,9vw,38px)}
 
  #playbar,#replaybar{position:fixed;left:0;right:0;bottom:0;height:var(--bar);z-index:20;background:var(--bg);border-top:1px solid var(--line);padding:4px 8px calc(4px + var(--safe));display:flex;flex-direction:column;gap:4px}
- #actions{padding:0;display:flex;flex-direction:column}
+ #actions{padding:0;margin-top:auto;display:flex;flex-direction:column}
  #mid{margin-bottom:4px}
  #actions .row{display:flex;flex-wrap:nowrap;gap:6px;margin:0}
  .act{height:48px;min-width:0;padding:2px 4px;font-size:14px;line-height:1.2;white-space:normal;overflow:hidden}
- #coachbox{flex:none;height:100px;margin:0;padding:2px 8px;overflow:hidden}
+ #coachbox{flex:none;height:var(--coach);margin:0;padding:2px 8px;overflow:hidden}
  #coachbox.empty{display:flex;align-items:center}
  #coachbox .c-head{height:44px;gap:6px}
  #coachbox{padding-top:0;padding-bottom:0}
@@ -313,12 +308,20 @@ table.facts td:last-child{text-align:right}
  #coachbox .c-why{font-size:13px;line-height:16px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
  #coachbox .c-best{font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #replaybar{z-index:30}
+ /* explanations open above the button row, which stays where it is and stays usable */
+ #sheet{bottom:calc(56px + var(--safe))}
+ #sheet .box{max-height:calc(100% - 40px)}
+ /* "Andere": the slider floats over the verdict box, the amounts stay put */
+ #mid{position:relative}
+ #sizing.custom #presets{display:flex}
+ #sizing.custom #custom{position:absolute;left:0;right:0;bottom:calc(100% + 4px);height:56px;padding:0 6px;background:var(--panel);border:1px solid var(--accent);border-radius:10px;z-index:5}
  #rp-caption{flex:1;min-height:0;overflow:hidden;font-size:14px}
  .rp-row .act{flex:1}
 
  #panel{display:none;position:fixed;inset:0;z-index:40;border:0}
  body.panel #panel{display:flex}
- #tabs button{padding:0 2px;font-size:12px;min-height:48px;min-width:0}
+ #tabs button{padding:0;font-size:12px;min-height:48px;min-width:0;letter-spacing:-.2px}
+ #tabs button[data-tab=settings]{flex:0 0 44px;font-size:20px}
  #tabs .totable{flex:0 0 58px;color:var(--text);border-right:1px solid var(--line);font-size:13px;font-weight:700}
  .tab{padding:10px;overflow:auto;overscroll-behavior:contain;min-height:0}
  .grid{grid-template-columns:repeat(2,1fr)}
@@ -329,8 +332,6 @@ table.facts td:last-child{text-align:right}
  select,input[type=number]{max-width:100%}
  #tab-stats table.t{font-size:12px}
  #tab-stats table.t th,#tab-stats table.t td{padding-left:3px;padding-right:3px}
- #help .box{min-width:0;width:94vw;padding:0 14px 14px}
- #glossary{max-width:none}
 }
 
 #btn-fold.free{opacity:.4}
@@ -341,7 +342,7 @@ table.facts td:last-child{text-align:right}
 
 /* phone held sideways: table on the left, the bar as a column on the right */
 @media (orientation:landscape) and (max-height:500px) and (pointer:coarse){
- body{--occ:24px;--bc:46px;--hc:58px;--side:300px}
+ body{--occ:24px;--bc:46px;--hc:58px;--side:300px;--coach:100px}
  #left{padding:2px 6px 2px 6px;margin-right:var(--side)}
  #table{margin-top:2px;gap:5px}
  .seat,.seat.compact{width:calc((100% - 30px)/7)}
@@ -351,6 +352,7 @@ table.facts td:last-child{text-align:right}
  .seat.hero .card.sm{width:56px;font-size:24px}
  #board .card{width:52px;font-size:20px}
  #playbar,#replaybar{left:auto;top:48px;width:var(--side);height:auto;justify-content:flex-end;border-top:0;border-left:1px solid var(--line)}
+ #sheet{bottom:0;right:var(--side)}
  #sheet .box{max-height:94dvh}
  .seat:not(.hero) .box{height:calc(var(--occ) + 66px)}
  .seat:not(.hero) .stack{height:28px;line-height:14px;white-space:normal}
@@ -358,3 +360,38 @@ table.facts td:last-child{text-align:right}
  #coachbox .c-head button{min-width:0;padding:0 6px}
  .rp-row .act{font-size:12px;padding:0 1px}
 }
+
+/* the little "i" on every opponent; the whole box is the touch target */
+.seat:not(.hero) .box{cursor:pointer;position:relative}
+.seat .info{position:absolute;right:2px;bottom:2px;width:14px;height:14px;border-radius:50%;border:1px solid var(--accent);color:var(--accent);font:italic 700 10px/12px Georgia,serif;text-align:center;background:#11141b;z-index:2}
+.seat .pos{cursor:pointer}
+.seat:not(.hero) .pos::after{content:"";position:absolute;inset:-5px}
+#banner span{font-size:12px;line-height:1.2;max-height:3.6em}
+#sheet-body h3{margin:14px 0 6px}
+#sheet-body ul{margin:0;padding-left:18px;font-size:13.5px;line-height:1.5}
+.rv-result{margin:8px 0;font-size:13.5px;line-height:1.4}
+#tab-terms{font-size:13.5px;line-height:1.45}
+#tab-terms dl{margin:0}
+#tab-terms .term{padding:7px 8px;border-bottom:1px solid var(--line);border-radius:6px}
+#tab-terms .term.on{background:#23304a;border-color:var(--accent)}
+#tab-terms dt{font-weight:700}
+#tab-terms dd{margin:0;color:#cfd6e4}
+#tab-terms .jump{display:flex;flex-wrap:wrap;gap:6px}
+#tab-terms .jump button{min-height:44px;flex:1 1 30%}
+.ranking{padding-left:22px;line-height:1.6}
+.ranking li{margin-bottom:6px}
+#tab-terms td{vertical-align:top;padding:3px 6px 3px 0}
+
+/* the end of a hand: one line under the board, the winning five cards lifted */
+#pot.result{color:#fff;font-weight:700}
+.card.dim{filter:brightness(.42) saturate(.5)}
+.card.hl,.seat.folded .card.hl{opacity:1;filter:none;box-shadow:0 0 0 2px #ffd43b,0 0 8px rgba(255,212,59,.7);animation:hl .5s ease-out 3}
+@keyframes hl{50%{transform:translateY(-3px);box-shadow:0 0 0 3px #ffd43b,0 0 14px #ffd43b}}
+@media (prefers-reduced-motion:reduce){.card.hl{animation:none}}
+
+/* more room, more of the explanation */
+@media (max-width:600px) and (min-height:680px){#coachbox .c-why{-webkit-line-clamp:4}}
+@media (max-width:600px) and (min-height:760px){#coachbox .c-why{-webkit-line-clamp:6}}
+#tab-terms dd ul{margin:4px 0 0;padding-left:18px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips span{border:1px solid var(--line);border-radius:12px;padding:2px 10px;font-size:12.5px;color:#ffe9a8}

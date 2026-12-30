@@ -20,16 +20,6 @@
   const RANK_WORD = { A: "Ass", K: "König", Q: "Dame", J: "Bube", T: "10" };
   const RANK_PLURAL = { A: "Asse", K: "Könige", Q: "Damen", J: "Buben", T: "Zehnen", 9: "Neunen", 8: "Achten", 7: "Siebenen", 6: "Sechsen", 5: "Fünfen", 4: "Vieren", 3: "Dreien", 2: "Zweien" };
   const handWords = (h) => h.length === 2 ? `zwei ${RANK_PLURAL[h[0]]}` : `${RANK_WORD[h[0]] || h[0]} und ${RANK_WORD[h[1]] || h[1]}, ${h[2] === "s" ? "gleiche Farbe" : "verschiedene Farben"}`;
-  const POS = {
-    BTN: "Button (Geber): nach dem Flop immer zuletzt dran, der beste Platz.",
-    SB: "Small Blind: zahlt vorab den halben Einsatz und ist nach dem Flop zuerst dran.",
-    BB: "Big Blind: zahlt vorab den ganzen Einsatz.",
-    UTG: "UTG: direkt nach den Blinds, vor dem Flop zuerst dran. Nur gute Hände spielen.",
-    "UTG+1": "UTG+1: der zweite frühe Platz. Nur gute Hände spielen.",
-    MP: "MP: mittlerer Platz.",
-    HJ: "HJ: zwei Plätze vor dem Button, schon etwas lockerer.",
-    CO: "CO: direkt vor dem Button, ein guter Platz.",
-  };
   let hintTimer = null;
   function hint(text) {
     const h = $("#hint"); h.textContent = text; h.classList.remove("hidden");
@@ -40,9 +30,32 @@
   const lock = () => { lockUntil = Date.now() + 450; };
   document.addEventListener("click", (e) => {
     if (Date.now() < lockUntil && e.target.closest("#playbar, #panel")) { e.stopPropagation(); e.preventDefault(); return; }
+    // opponents' seats explain the player; a position badge (and your own seat) explains the position
+    const seat = e.target.closest("#seats .seat:not(.hero)");
+    if (seat && !e.target.closest(".pos")) return showPlayer(+seat.dataset.idx);
     const t = e.target.closest("[data-pos]");
-    if (t && POS[t.dataset.pos]) hint(POS[t.dataset.pos]);
+    if (t && $("#t-" + t.dataset.pos.replace("+", ""))) showTerm("t-" + t.dataset.pos.replace("+", ""));
   }, true);
+  function showPlayer(idx) {
+    const st = replay ? frameState() : S, s = st && st.seats[idx], info = S && s && S.styles[s.style];
+    if (!info) return;
+    const bot = S.cfg.bots[idx - 1];
+    const tuned = bot && Object.keys(bot.params || {}).length;
+    $("#sheet-title").textContent = s.name.startsWith(info.label) ? s.name : `${s.name}: ${info.label}`;
+    $("#sheet-body").innerHTML = `<p class="c-exp">${esc(info.desc)}</p><h3>So spielt er</h3><ul>${info.acts.map(a => `<li>${esc(a)}</li>`).join("")}</ul><h3>So spielst du gegen ihn</h3><p class="c-exp">${esc(info.exploit)}</p>
+      <p class="muted">${tuned ? "Diesen Platz hast du in den Einstellungen verändert, er kann davon abweichen. " : ""}Alle Gegner passen sich mit der Zeit etwas an deine Spielweise an.</p>`;
+    $("#sheet").classList.remove("hidden");
+    $("#sheet .box").scrollTop = 0;
+    lock();
+  }
+  function showTerm(id) {
+    showTab("terms");
+    const el = $("#" + id), tab = $("#tab-terms");
+    tab.querySelectorAll(".term.on").forEach(x => x.classList.remove("on"));
+    if (!el) return;
+    el.classList.add("on");
+    tab.scrollTop += el.getBoundingClientRect().top - tab.getBoundingClientRect().top - 50;
+  }
   const api = async (path, body) => {
     const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
     const j = await r.json();
@@ -96,11 +109,16 @@
     const styles = st.styles || (S && S.styles);
     // board + pot
     const board = $("#board"); board.innerHTML = "";
-    st.board.forEach(c => board.appendChild(cardEl(c)));
+    // after a showdown the winner's five cards stand out and the rest steps back
+    const best = st.over && st.best && st.best.length ? new Set(st.best) : null;
+    const mark = (el, c, owner) => { if (best) el.classList.add(owner && best.has(c) ? "hl" : "dim"); return el; };
+    st.board.forEach(c => board.appendChild(mark(cardEl(c), c, true)));
     const runout = st.runout || [];
     runout.forEach(c => { const el = cardEl(c); el.classList.add("rest"); board.appendChild(el); });
     for (let i = st.board.length + runout.length; i < 5; i++) { const ph = document.createElement("div"); ph.className = "card"; ph.style.opacity = ".08"; board.appendChild(ph); }
-    $("#pot").textContent = `Pot ${fmt(bb(st.pot), 1)} bb${runout.length ? " · blass: nicht ausgeteilt" : ""}`;
+    const line = st.over && st.line;
+    $("#pot").textContent = line || `Pot ${fmt(bb(st.pot), 1)} bb`;
+    $("#pot").classList.toggle("result", !!line);
 
     // seats
     const n = st.seats.length;
@@ -124,15 +142,17 @@
       const chip = !st.over && s.street_invested > 0 ? `<span class="bet">${fmt(bb(s.street_invested), 1)}</span>` : "";
       const res = net ? `<span class="res ${net > 0 ? "won" : "lost"}">${sign(bb(net))}</span>` : "";
       el.dataset.pos = s.position;
+      el.dataset.idx = i;
+      const info = s.is_hero ? "" : `<i class="info" aria-label="Wer ist das?">i</i>`;
       if (phone) {
         // every seat has the same fixed lines, so nothing moves when bets, names and results come and go
         const stack = s.allin && !st.over ? "All-in" : !s.is_hero && st.over && s.hand_name ? s.hand_name : `${fmt(bb(s.stack), 1)} bb`;
         const hn = s.is_hero && s.hand_name ? `<span class="hn">${s.hand_name}</span>` : "";
         // opponents: the position shares the stack line, so it never covers a name; a shown hand takes the line
         const line = s.is_hero ? stack : st.over && s.hand_name ? stack : `${pos}${stack}`;
-        el.innerHTML = `<div class="box">${s.is_hero ? pos : ""}<div class="name">${s.name}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
+        el.innerHTML = `<div class="box">${info}${s.is_hero ? pos : ""}<div class="name">${s.name}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
       } else {
-        el.innerHTML = `<div class="box">${pos}
+        el.innerHTML = `<div class="box">${info}${pos}
         ${net ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
         <div class="name">${s.name}</div>
         <div class="style">${styles && styles[s.style] ? styles[s.style].label : ""}</div>
@@ -141,7 +161,7 @@
         <div class="handname">${s.hand_name || ""}</div></div>`;
       }
       const cs = el.querySelector(".cards");
-      (s.cards || []).forEach(c => cs.appendChild(cardEl(c, true)));
+      (s.cards || []).forEach(c => cs.appendChild(mark(cardEl(c, true), c, st.winners.includes(i))));
       wrap.appendChild(el);
       if (!phone && chip) {
         const b = document.createElement("div");
@@ -175,10 +195,8 @@
     if (over && st.result) {
       const r = st.result;
       const hero = r.seats[0];
-      const winners = r.winners.map(i => r.seats[i]);
-      const names = winners.map(w => w.name).join(" und ");
-      const verb = winners.length > 1 ? "gewinnen" : winners[0].idx === 0 ? "gewinnst" : "gewinnt";
-      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>${names} ${verb}${st.showdown && r.detail ? ` (${r.detail})` : ""}</span>`;
+      // who won and why is the line at the table; here only the money
+      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>Pot ${fmt(bb(st.pot), 1)} bb${(st.runout || []).length ? "<br>Blasse Karten: nicht mehr ausgeteilt" : ""}</span>`;
     }
 
     renderCoach(st.coach);
@@ -258,7 +276,7 @@
     const p = $("#presets"); p.innerHTML = "";
     presets.forEach(([k, v]) => { const b = document.createElement("button"); b.innerHTML = `<small>${k}</small><b>${fmt(v, 1)}</b>`; b.onclick = () => setSize(v); p.appendChild(b); });
     const other = document.createElement("button");
-    other.innerHTML = "<small>Andere</small><b>…</b>"; other.onclick = () => { $("#sizing").classList.add("custom"); lock(); };
+    other.innerHTML = "<small>Andere</small><b>…</b>"; other.onclick = () => { $("#sizing").classList.toggle("custom"); lock(); };
     p.appendChild(other);
     const sl = $("#slider"); sl.min = lo; sl.max = hi; sl.step = 0.5;
     setSize(sizingBB);
@@ -272,6 +290,9 @@
     $("#raise-label").textContent = (sizingBB >= hi ? "All-in " : S.current_bet === 0 ? "Setzen " : "Erhöhen auf ") + fmt(sizingBB, 1) + "\u00a0bb";
     [...$("#presets").children].forEach((b, i) => b.classList.toggle("on", !!presets[i] && Math.abs(presets[i][1] - sizingBB) < 0.01));
   }
+  // the buttons stay usable under an open explanation, which closes when one of them is used
+  $("#actions .row").addEventListener("click", () => $("#sheet").classList.add("hidden"));
+  $("#presets").addEventListener("click", e => { const b = e.target.closest("button"); if (b && b !== b.parentNode.lastChild) $("#sizing").classList.remove("custom"); });
   $("#btn-presets").onclick = () => { $("#sizing").classList.remove("custom"); lock(); };
   $("#slider").oninput = (e) => setSize(parseFloat(e.target.value));
   $("#amount").onchange = (e) => { const v = parseFloat(e.target.value.replace(",", ".")); setSize(Number.isFinite(v) ? v : sizingBB); };
@@ -313,7 +334,7 @@
       phasen: h.analysis.streets.map(s => ({
         phase: s.label, tisch: show(s.board), ausgeteilt: s.dealt, nach_meinem_ausstieg: s.after_exit, verlauf: s.actions, mein_blatt: s.made,
         gewinnchance_geschaetzt: s.chances.length ? Object.fromEntries(s.chances) : undefined, gewinnchance_mit_echten_karten: s.chance_real === null ? undefined : pct(s.chance_real),
-        meine_zuege: h.review.decisions.filter(d => d.street === s.street).map(d => ({ aktion: d.simple.act || ACT[d.chosen], urteil: WORD[d.verdict], warum: d.simple.why, erklaerung: d.simple.explain, besser: d.simple.best || undefined, zahlen: Object.fromEntries(d.simple.facts) })),
+        meine_zuege: h.review.decisions.filter(d => d.street === s.street).map(d => ({ aktion: d.simple.act || ACT[d.chosen], urteil: WORD[d.verdict], warum: d.simple.why, erklaerung: d.simple.explain, merkmale: d.simple.tags, laut_tabelle: d.simple.chart, besser: d.simple.best || undefined, zahlen: Object.fromEntries(d.simple.facts) })),
       })),
       ende: h.analysis.end,
       fazit: h.analysis.takeaway,
@@ -401,7 +422,7 @@
     const data = {
       frage: "Erkläre mir in einfachen Worten, warum diese Bewertung meines Pokerzugs (Texas Hold'em) richtig oder falsch ist und was ich daraus lernen soll. Alle Beträge in Big Blinds.",
       meine_karten: show(S.seats[0].cards), meine_position: S.seats[0].position, tisch_beim_zug: show(c.tisch), pot_beim_zug: c.pot,
-      bewertet: { phase: STREET[c.street], meine_aktion: c.act || ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, zahlen: Object.fromEntries(c.facts || []) },
+      bewertet: { phase: STREET[c.street], meine_aktion: c.act || ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, merkmale: c.tags, laut_tabelle: c.chart, zahlen: Object.fromEntries(c.facts || []) },
       verlauf_bis_zum_zug: c.verlauf,
     };
     if (S.over && S.hand_id) data.was_danach_kam_ganze_hand = handForAI(S.hand_id, await loadHand(S.hand_id));
@@ -465,9 +486,10 @@
     else if (k === "arrowup") { e.preventDefault(); setSize(sizingBB + 1); }
     else if (k === "arrowdown") { e.preventDefault(); setSize(sizingBB - 1); }
     else if (k === "s") showTab("stats"); else if (k === "h") showTab("history"); else if (k === "v") showTab("review");
-    else if (k === "?") $("#help").classList.toggle("hidden");
+    else if (k === "?") showTab("terms");
   });
-  $("#btn-help").onclick = () => $("#help").classList.toggle("hidden");
+  $("#btn-help").onclick = () => showTab("terms");
+  document.querySelectorAll("#tab-terms [data-jump]").forEach(b => b.onclick = () => showTerm(b.dataset.jump));
   // phones: the tabs are their own screen over the table
   function closePanel() { document.body.classList.remove("panel"); lock(); }
   $("#btn-totable").onclick = closePanel;
@@ -475,12 +497,9 @@
   const closeSheet = () => $("#sheet").classList.add("hidden");
   $("#sheet-close").onclick = () => { closeSheet(); lock(); };
   $("#sheet").onclick = (e) => { if (e.target.id === "sheet") { closeSheet(); lock(); } };
-  $("#help-close").onclick = () => $("#help").classList.add("hidden");
-  $("#help").onclick = (e) => { if (e.target.id === "help") $("#help").classList.add("hidden"); };
 
   // ------------------------------------------------------------ Android back closes what is on top, not the page
   const layers = [  // topmost first
-    [() => !$("#help").classList.contains("hidden"), () => $("#help").classList.add("hidden")],
     [() => !$("#sheet").classList.contains("hidden"), () => { closeSheet(); lock(); }],
     [() => !!replay, () => endReplay()],
     [() => document.body.classList.contains("panel"), () => closePanel()],
@@ -500,7 +519,7 @@
     syncHistory();
   });
   const watcher = new MutationObserver(syncHistory);
-  [document.body, $("#sheet"), $("#help")].forEach(el => watcher.observe(el, { attributes: true, attributeFilter: ["class"] }));
+  [document.body, $("#sheet")].forEach(el => watcher.observe(el, { attributes: true, attributeFilter: ["class"] }));
 
   // ------------------------------------------------------------ tabs
   function showTab(name) {
@@ -520,7 +539,7 @@
   const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
   const STREET_SHORT = { ...STREET, preflop: "Vor Flop" };
   const factsHTML = (f) => `<table class="facts">${f.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
-  const explainHTML = (e) => (e || []).map(t => `<p class="c-exp">${esc(t)}</p>`).join("");
+  const explainHTML = (e, tags) => (e || []).map(t => `<p class="c-exp">${esc(t)}</p>`).join("") + (tags && tags.length ? `<p class="chips">${tags.map(t => `<span>${esc(t)}</span>`).join("")}</p>` : "");
   let lastVerdict = null;  // { c, hand }: stays readable until the first move of the next hand
   function renderCoach(c) {
     const box = $("#coachbox");
@@ -537,7 +556,7 @@
   }
   function openVerdict(c, old) {
     $("#sheet-title").textContent = `${WORD[c.verdict]} · ${c.act || ACT[c.chosen]} · ${STREET[c.street]}`;
-    $("#sheet-body").innerHTML = `<p class="c-exp">${esc(c.why)}</p>${c.best ? `<p class="c-exp">Besser: <b>${esc(c.best)}</b></p>` : ""}${explainHTML(c.explain)}${factsHTML(c.facts)}${old ? "" : '<button id="c-copy">Für KI kopieren</button>'}`;
+    $("#sheet-body").innerHTML = `<p class="c-exp">${esc(c.why)}</p>${c.best ? `<p class="c-exp">Besser: <b>${esc(c.best)}</b></p>` : ""}${explainHTML(c.explain, c.tags)}${factsHTML(c.facts)}${old ? "" : '<button id="c-copy">Für KI kopieren</button>'}`;
     if ($("#c-copy")) $("#c-copy").onclick = (e) => copyVerdict(c, e.currentTarget);
     $("#sheet").classList.remove("hidden");
     $("#sheet .box").scrollTop = 0;
@@ -553,7 +572,7 @@
       <div class="top"><span>${inStreet === true ? "<b>Dein Zug</b>" : `<b>${STREET[d.street]}${nth ? `, ${nth}. Zug` : ""}</b> ${d.board ? mini(d.board.split(" ")) : ""}`}</span><span>${s.act || ACT[d.chosen]}</span></div>
       <div class="choice"><span class="badge ${d.verdict}">${WORD[d.verdict]}</span> ${esc(s.why)}</div>
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
-      <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}</details></div>`;
+      <details><summary>Warum?</summary>${explainHTML(s.explain, s.tags)}${factsHTML(s.facts)}</details></div>`;
   }
   function renderReview(rv, handId, extra, cards, board, rest) {
     const net = rv.net_bb;
@@ -562,6 +581,7 @@
       <div class="rv-cards">${mini(cards)}${(board && board.length) || (rest && rest.length) ? `<span class="muted">Tisch</span>${mini(board)}${rest && rest.length ? `<span class="rest">${mini(rest)}</span>` : ""}` : ""}</div>
       ${handId ? '<div class="rv-buttons"><button id="rv-explain">Alles erklären</button><button id="rv-watch">Runde ansehen</button><button id="rv-copy">Runde kopieren</button></div>' : ""}
       <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">Runde ${handId} · </span>` : ""}${summaryText(rv.n_mistakes)}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
+      ${rv.result ? `<p class="rv-result">${esc(rv.result)}</p>` : ""}
       <div id="rv-analysis"></div>
       <div id="rv-list">
       ${rv.decisions.length ? rv.decisions.map((d, i) => { const same = rv.decisions.filter(o => o.street === d.street); return decisionHTML(d, false, same.length > 1 ? same.indexOf(d) + 1 : 0); }).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}

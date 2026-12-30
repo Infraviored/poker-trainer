@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from math import comb
 from . import coach as live, ranges
 from .bots import HAND_RANK
+from .walk import result_reason
 from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, num, pretty
 
 _rng = random.Random(12345)
@@ -66,7 +67,8 @@ def review_hand(rec):
             rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
             out.update({"situation": sit, "recommended": rec_act, "chart": label})
             simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
-                                  positions={s["idx"]: s["position"] for s in rec["seats"]})
+                                  positions={s["idx"]: s["position"] for s in rec["seats"]},
+                                  hero_pos=hero["position"], opener_pos=opener_pos)
             out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb)
         else:
             vill = [v["cards"] for v in d["villains"]]
@@ -90,7 +92,7 @@ def review_hand(rec):
     return {
         "hand": hand, "position": hero["position"], "net_bb": _bb(hero["net"], bb),
         "decisions": decisions, "n_mistakes": majors, "n_minor": minors, "summary": summary,
-        "tags": tags,
+        "tags": tags, "result": result_reason(rec),
     }
 
 

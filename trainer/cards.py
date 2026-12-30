@@ -188,8 +188,9 @@ def describe_full(value):
         return f"{ {1: 'Paar', 3: 'Drilling', 7: 'Vierling'}[cat]} {_MANY[r[0]]}"
     if cat in (2, 6):
         return f"{CAT_NAMES[cat]}, {_MANY[r[0]]} und {_MANY[r[1]]}"
-    if cat in (4, 8):
-        return f"{CAT_NAMES[cat]} bis {_ONE[r[0]]}"
+    if cat in (4, 8):  # "Straße 5 bis 9": both ends, so the run is visible; with the ace low it is "Ass bis 5"
+        short = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "Bube", "Dame", "König", "Ass"]
+        return f"{CAT_NAMES[cat]} {short[r[0] - 4] if r[0] >= 4 else 'Ass'} bis {short[r[0]]}"
     return f"Flush bis {_ONE[r[0]]}"
 
 
@@ -202,6 +203,11 @@ def decider(win, lose):
             kicker = i >= _MAIN.get(win >> 20, 5)
             return f"{'Beikarte ' if kicker else ''}{_ONE[a]} schlägt {_ONE[b]}"
     return ""
+
+
+def best_five(hole, board):
+    """The five cards that make the hand; own cards are preferred when two choices are equally good."""
+    return list(max(combinations(list(hole) + list(board), 5), key=lambda h: (eval7(h), sum(c in hole for c in h))))
 
 
 def on_board(hole, board):

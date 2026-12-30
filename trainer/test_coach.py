@@ -3,6 +3,7 @@ import json
 import random
 import tempfile
 
+from .walk import shown_pot
 from .coach import _connects, _effective_pot, _why_move, estimate_equity, postflop, preflop
 from .cards import card, hand_words, num
 from .server import App, dispatch
@@ -62,7 +63,7 @@ assert out_jam["verdict"] == "ok", out_jam
 
 early = preflop("66", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0,
                        "villains": [{}] * 7}, "fold", "raise", "rfi", 0, 100)
-assert early["verdict"] == "minor" and "Sechsen" in " ".join(early["explain"]), early
+assert early["verdict"] == "minor" and "Paar auf der Hand" in early["tags"] and early["explain"][-1] == "Knapp: Passen kostet fast nichts.", early
 assert preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0},
                "fold", "raise", "rfi", 0, 100)["verdict"] == "major"
 
@@ -81,7 +82,7 @@ for _ in range(400):
         kind = rng.choice(["fold", "call", "call", "raise"])
         st = app.act(kind, legal["max_raise_to"] if rng.random() < 0.05 else legal["min_raise_to"])
         c = st["coach"]
-        assert c and c["why"] and c["explain"] and c["verdict"] in ("ok", "note", "minor", "major"), c
+        assert c and c["why"] and c["facts"] and len(c["explain"]) <= 2 and c["verdict"] in ("ok", "note", "minor", "major"), c
         assert "cards" not in json.dumps(c)
         seen.add((c["street"], c["verdict"]))
     assert all(d["simple"] for d in app.last_review["decisions"])
@@ -93,14 +94,14 @@ print("ok", len(seen), "street/verdict combinations")
 for hand, strongest in (("98s", False), ("A5s", False), ("AA", True), ("AKo", True)):
     why = " ".join(preflop(hand, bb_call, "raise", "raise", "vs_open", 0, 100, actions=raised)["explain"][:1])
     assert ("gehört zu den stärksten" in why) == strongest, (hand, why)
-    assert strongest or "keine der stärksten" in why, why
+    assert strongest or "keine der stärksten" in why.lower(), why
 assert "stark genug, um mehr" not in _why_move("call", "vs_open", 150, "TT")
 assert "triffst du zu selten" not in _why_move("fold", "vs_4bet+", 150, "TT")
 assert "haben deshalb meist Schwächeres" not in _why_move("raise", "limped", 100, "76s")
 # a fold against a raise names who raised from where and only hands that really are ahead
 open_utg1 = [{"street": "preflop", "type": "raise", "seat": 4, "name": "Solide 5", "forced": False}]
-why = _why_move("fold", "vs_open", 300, "KJo", open_utg1, {4: "UTG+1"})
-assert "Solide 5 hat aus früher Position (UTG+1) erhöht." in why and "so viel" not in why, why
+why = _why_move("fold", "vs_open", 300, "KJo", open_utg1)
+assert why.startswith("Gegen seine Erhöhung liegst du oft hinten") and "so viel" not in why, why
 assert all(h in why for h in ("Paare ab Buben", "Ass-König", "König-Dame", "Ass-Bube")) and "König-Zehn" not in why, why
 # folding with slightly more than the needed chance must not claim the price was too high
 thin = {**d_shove, "to_call": 1000, "pot": 6000, "n_action": 1}
@@ -128,7 +129,7 @@ for _, rec, rv in last[:60]:
     end = frames[-1]["state"]
     assert end["over"] and len(end["board"]) == len(rec["board"])
     assert [s["stack"] for s in end["seats"]] == [s["start_stack"] - s["invested"] + s["won"] for s in rec["seats"]]
-    assert end["pot"] == sum(s["invested"] for s in rec["seats"])
+    assert end["pot"] == shown_pot([s["invested"] for s in rec["seats"]])
     for f in frames[:-1]:
         st = f["state"]
         assert st["pot"] == sum(s["invested"] for s in st["seats"]) and all(s["stack"] >= 0 for s in st["seats"])
@@ -193,3 +194,66 @@ for _seed in range(60):
         if _mine:
             assert [v for _, v in _s["chances"]] == [v for v in _mine if v], (_seed, _s, _mine)
 print("ok review round 2")
+
+# no price of calling where the point is to raise; it stays where calling or folding is the question
+def _price(o):
+    return any(k in ("Mitgehen kostet", "Nötige Gewinnchance") for k, _ in o["facts"]) or "Du zahlst" in " ".join(o["explain"])
+
+
+assert not _price(preflop("AA", bb_call, "raise", "raise", "vs_open", 0, 100, actions=raised))
+assert _price(preflop("AA", bb_call, "fold", "raise", "vs_open", 0, 100, actions=raised))
+assert _price(preflop("72o", bb_call, "call", "fold", "vs_open", 0, 100, actions=raised))
+assert _price(preflop("A5s", bb_call, "call", "call", "vs_open", 0, 100, actions=raised))
+
+# the result line says why
+from .walk import result_reason
+
+
+def _rec(showdown, winners, hands, folded=(), bb_=100):
+    seats = [{"idx": i, "is_hero": i == 0, "name": "Du" if i == 0 else f"Gegner {i}", "folded": i in folded,
+              "hand_value": eval7(_c(h)) if showdown and i not in folded else None} for i, h in enumerate(hands)]
+    return {"seats": seats, "winners": winners, "showdown": showdown,
+            "actions": [{"seat": i, "type": "fold", "street": "preflop"} for i in folded]}
+
+
+assert "Alle anderen haben gepasst" in result_reason(_rec(False, [0], ["As Ah", "Ks Kh"], folded=(1,)))
+_t = result_reason(_rec(True, [0], ["As Ah 2c 7d 9s", "Ks Kh 2c 7d 9s"]))
+assert "Paar Asse" in _t and "Ass schlägt König" in _t, _t
+_t = result_reason(_rec(True, [1], ["Qs Qh 2c 7d 9s", "Ks Kh 2c 7d 9s"]))
+assert _t.startswith("Gegner 1") and "König schlägt Dame" in _t, _t
+_t = result_reason(_rec(True, [1], ["As 2h 2c 7d 9s", "Ks Kh 2c 7d 9s"], folded=(0,)))
+assert _t.startswith("Du hast vor dem Flop gepasst"), _t
+print("ok price and result reason")
+
+# the short line at the table, the highlighted cards and the pot without the unmatched part
+from .cards import best_five, card_str
+from .walk import result_line, real_winners, shown_pot, winning_cards
+
+_b = "9h 5c 8c 6h 3d"
+_r = _rec(True, [1], ["As Kd " + _b, "Qh 7c " + _b])
+for _s, _hole in zip(_r["seats"], (["As", "Kd"], ["Qh", "7c"])):
+    _s["cards"] = _c(" ".join(_hole))
+_r["board"] = _c(_b)
+assert result_line(_r) == "Gegner 1 gewinnt: Straße 5 bis 9", result_line(_r)
+assert winning_cards(_r) == sorted(["9h", "5c", "8c", "6h", "7c"]), winning_cards(_r)
+assert result_line(_rec(False, [0], ["As Ah", "Ks Kh"], folded=(1,))) == "Du gewinnst: alle anderen haben gepasst"
+assert describe_full(eval7(_c("Ah 2c 3d 4s 5h"))) == "Straße Ass bis 5"
+assert shown_pot([1950, 700, 100]) == 700 + 700 + 100  # the 12,5 bb nobody called go back
+_side = _rec(True, [0, 1], ["2s 3h 9h 5c 8c 6h Kd", "As Ah 9h 5c 8c 6h Kd"])
+_side["seats"][0].update(invested=5000, won=4000)
+_side["seats"][1].update(invested=1000, won=2000)
+assert real_winners(_side) == [1], real_winners(_side)
+print("ok result line, highlight, pot")
+
+# the explanation is short: at most two sentences, nothing twice, and the suit is named when it decides
+_first = {"n_action": 0, "street": "preflop", "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0, "villains": [{}] * 6}
+_s = preflop("A9s", _first, "raise", "raise", "rfi", 0, 100, hero_pos="MP")
+assert _s["explain"][0] == "Nur weil beide gleichfarbig sind: ungleichfarbig wäre Passen richtig.", _s["explain"]
+_o = preflop("A9o", _first, "fold", "fold", "rfi", 0, 100, hero_pos="MP")
+assert _o["explain"][0] == "Nur weil die Farben verschieden sind: gleichfarbig wäre Erhöhen richtig.", _o["explain"]
+assert "Nur weil" not in " ".join(preflop("AKs", _first, "raise", "raise", "rfi", 0, 100, hero_pos="MP")["explain"])
+for _r in (_s, _o):
+    _all = " ".join(_r["explain"])
+    assert "Faustregel" not in _all and "169" not in _all and len(_r["explain"]) <= 2, _all
+    assert dict(_r["facts"])["Lage"] == "MP: noch niemand dabei", _r["facts"]
+print("ok short explanation")

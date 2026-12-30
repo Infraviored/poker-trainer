@@ -7,7 +7,8 @@ without giving anything away and does not depend on how the cards fell.
 import random
 
 from .bots import HAND_RANK, top_percent
-from .cards import category, eval7, hand_class, hand_words, num, on_board, percent
+from .cards import category, eval7, hand_class, num, on_board, percent
+from .ranges import recommend
 
 CAT_DE = ["nur hohe Karte", "ein Paar", "zwei Paare", "Drilling", "Straße",
           "Flush", "Full House", "Vierling", "Straight Flush"]
@@ -173,9 +174,10 @@ def act_label(d, chosen):
     return "Setzen" if d.get("current_bet") == 0 else "Erhöhen"
 
 
-def _res(verdict, why, best=None, tag=None, facts=(), explain=()):
+def _res(verdict, why, best=None, tag=None, facts=(), explain=(), tags=()):
+    """`why` is the verdict line, `explain` at most two short sentences, `facts` label/value, `tags` keywords."""
     return {"verdict": verdict, "why": why, "best": best, "tag": tag,
-            "facts": [list(f) for f in facts], "explain": list(explain)}
+            "facts": [list(f) for f in facts], "explain": list(explain), "tags": list(tags)}
 
 
 RANK_DE = dict(zip("23456789TJQKA", ["Zweien", "Dreien", "Vieren", "Fünfen", "Sechsen", "Siebenen",
@@ -188,35 +190,19 @@ def _cards_for(hand):
     return [ranks.index(hand[0]) * 4, ranks.index(hand[1]) * 4 + (0 if hand.endswith("s") else 1)]
 
 
-def _explain_hand(hand):
-    """What makes this starting hand (169-class label like '66' or 'AKs') good or bad."""
+def _hand_tags(hand):
+    """What makes this starting hand (169-class label like '66' or 'AKs') good or bad, as keywords."""
     ranks = "23456789TJQKA"
     hi, lo = ranks.index(hand[0]), ranks.index(hand[1])
-    out = []
     if hi == lo:
-        out.append(f"Du hast zwei {RANK_DE[hand[0]]}, also schon vor dem Flop ein Paar. "
-                   "Wer kein Paar auf der Hand hat, muss erst eines treffen.")
-        out.append("Etwa jedes achte Mal kommt auf dem Flop eine dritte dazu. "
-                   "Dieser Drilling ist schwer zu sehen und gewinnt oft große Pötte.")
-    else:
-        if lo >= ranks.index("T"):
-            out.append("Zwei hohe Karten: Triffst du ein Paar, ist es meist eines der besten.")
-        elif hi >= ranks.index("Q"):
-            out.append("Eine hohe Karte, aber die zweite ist schwach. "
-                       "Triffst du die hohe, hat ein Gegner oft die bessere Beikarte.")
-        else:
-            out.append("Keine Bildkarte dabei: Selbst ein getroffenes Paar wird oft überboten.")
-        if hand.endswith("s"):
-            out.append("Beide haben dieselbe Farbe, ein Flush ist also möglich. Das hilft ein wenig.")
-        if hi - lo == 1:
-            out.append("Die Werte liegen direkt nebeneinander, eine Straße ist also möglich.")
+        return ["Paar auf der Hand", "Drilling möglich"]
+    out = ["zwei hohe Karten" if lo >= ranks.index("T") else
+           "hohe Karte, schwache Beikarte" if hi >= ranks.index("Q") else "niedrige Karten"]
+    if hand.endswith("s"):
+        out.append("gleiche Farbe: Flush möglich")
+    if hi - lo == 1:
+        out.append("benachbart: Straße möglich")
     return out
-
-
-def _explain_price(cost, pot, bb):
-    need = cost / (pot + cost)
-    return (f"Du zahlst {num(cost / bb)} bb, um an {num((pot + cost) / bb)} bb zu kommen. "
-            f"Das lohnt sich nur, wenn du öfter als {percent(need)} gewinnst.")
 
 
 CARD_DE = dict(zip("23456789TJQKA", ["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun", "Zehn",
@@ -239,121 +225,112 @@ def _ahead_of(hand, share):
     return out[:5]
 
 
-def _raised_lead(hand, actions, positions):
-    """Who raised from where, and which of their hands are ahead."""
-    raises = [a for a in actions if a["street"] == "preflop" and a["type"] == "raise" and not a.get("forced")]
-    if not raises:
-        return "nach dieser Erhöhung haben die Gegner oft Besseres."
-    last = raises[-1]
-    pos = positions.get(last["seat"])
-    where = {"UTG": "aus früher Position", "UTG+1": "aus früher Position", "MP": "aus mittlerer Position",
-             "LJ": "aus mittlerer Position", "HJ": "aus mittlerer Position", "CO": "aus später Position",
-             "BTN": "aus später Position", "SB": "aus den Blinds", "BB": "aus den Blinds"}.get(pos)
-    who = last.get("name") or "ein Gegner"
-    place = f" {where} ({pos})" if where else ""
-    again = " noch einmal" if len(raises) > 1 else ""
-    ahead = _ahead_of(hand, 0.07 if len(raises) > 1 else 0.18)
-    text = f"{who} hat{place}{again} erhöht."
-    if ahead:
-        listed = ahead[0] if len(ahead) == 1 else ", ".join(ahead[:-1]) + " und " + ahead[-1]
-        text += f" Dabei sind oft Hände, gegen die du hinten liegst: {listed}."
-    return text
+def _raisers(actions):
+    return [a for a in actions if a["street"] == "preflop" and a["type"] == "raise" and not a.get("forced")]
 
 
-def _why_move(rec_act, sit, to_call, hand, actions=(), positions=None):
-    """The reason for the recommended move, in one paragraph, true for the rank of this hand."""
+def _situation(sit, hero_pos, actions, positions):
+    """The spot in a few words: own position and what happened before."""
+    raises = _raisers(actions)
+    if raises:
+        who = raises[-1].get("name") or "ein Gegner"
+        pos = positions.get(raises[-1]["seat"])
+        text = f"{who}{f' ({pos})' if pos else ''} hat {'noch einmal ' if len(raises) > 1 else ''}erhöht"
+    else:
+        text = {"rfi": "noch niemand dabei", "limped": "andere nur mitgegangen"}.get(sit, "es wurde erhöht")
+    return f"{hero_pos}: {text}" if hero_pos else text[0].upper() + text[1:]
+
+
+def _why_move(rec_act, sit, to_call, hand, actions=()):
+    """The one decisive reason for the recommended move, true for the rank of this hand."""
     rank = HAND_RANK.get(hand, 168) + 1
     top = rank <= TOP_RANK
     if rec_act == "raise":
         if sit == "rfi":
-            return ("Warum erhöhen? Legen alle weg, gehören dir sofort die Blinds. Wer mitgeht, "
-                    "ist meist allein oder zu zweit, und du gibst den Ton an.")
+            return "Passen jetzt alle, gehören dir sofort die Blinds."
         if sit == "limped":
-            other = "mitgehst" if to_call else "checkst"
-            lead = ("Die anderen sind nur billig mitgegangen und haben deshalb meist Schwächeres als du. "
-                    "Erhöhst du, zahlen schlechtere Hände mehr ein oder geben auf" if rank <= 40 else
-                    "Die anderen sind nur billig mitgegangen und haben oft nichts Starkes. Deine Hand ist selbst "
-                    "nur mittel, aber wenn du Druck machst, geben einige gleich auf")
-            return (f"Warum erhöhen? {lead}, und du hast weniger Gegner. Wenn du nur {other}, sehen alle die "
-                    "nächsten Karten billig und können dich überholen.")
+            if rank <= 40:
+                return "Wer nur mitgeht, hat meist Schwächeres: Erhöhen holt Geld oder vertreibt Gegner."
+            return "Deine Hand ist nur mittel, aber auf Druck geben einige gleich auf."
         if top:
-            return ("Warum noch einmal erhöhen? Deine Hand gehört zu den stärksten. Meist hast du gerade "
-                    "die beste, dann soll jetzt mehr Geld in den Pot.")
-        hits = []
-        if hand.endswith("s"):
-            hits.append("einen Flush")
-        if len(hand) == 3 and abs("23456789TJQKA".index(hand[0]) - "23456789TJQKA".index(hand[1])) <= 2:
-            hits.append("eine Straße")
-        later = f" Geht er mit, kannst du immer noch {' oder '.join(hits)} treffen." if hits else ""
-        ace = " Dein Ass macht es außerdem unwahrscheinlicher, dass er zwei Asse hat." if "A" in hand else ""
-        return (f"Warum noch einmal erhöhen? Deine Hand ist keine der stärksten (Platz {rank} von 169). "
-                "Die Tabelle erhöht damit trotzdem, um Druck zu machen: Oft gibt der Gegner gleich auf und du "
-                "gewinnst den Pot, ohne etwas treffen zu müssen." + later + ace)
+            return "Deine Hand gehört zu den stärksten: Jetzt soll mehr Geld in den Pot."
+        return "Keine der stärksten Hände: Erhöht wird, damit der Gegner oft gleich aufgibt."
     if rec_act == "call":
         if top:
-            return ("Warum nur mitgehen? Die Hand ist stark. In dieser Lage rät die Tabelle trotzdem, nur "
-                    "mitzugehen: So bleiben auch schwächere Hände der Gegner im Spiel.")
-        return ("Warum nur mitgehen? Die Hand ist gut genug, um die nächsten Karten zu sehen, "
-                "aber nicht stark genug, um mehr Geld zu riskieren.")
+            return "Nur mitgehen hält schwächere Hände im Spiel."
+        return "Zum Erhöhen zu schwach, zum Wegwerfen zu gut."
     if rec_act == "check":
-        return ("Warum nur checken? Weiterschauen kostet nichts, und die Hand ist nicht stark genug, "
-                "um freiwillig mehr Geld hineinzulegen.")
+        return "Weiterschauen kostet nichts, für mehr Geld ist die Hand zu schwach."
     if rank <= 40:
-        seen = f"Warum weglegen? Die Hand sieht gut aus (Platz {rank} von 169), aber "
-        if sit.startswith("vs_"):
-            return seen + _raised_lead(hand, actions, positions or {})
-        return seen + "aus dieser Position können nach dir noch viele etwas Besseres haben."
-    return ("Warum weglegen? Mit dieser Hand triffst du zu selten so gut, dass du deinen Einsatz "
-            "mit Gewinn zurückbekommst.")
+        if not sit.startswith("vs_"):
+            return "Aus dieser Position haben nach dir noch viele etwas Besseres."
+        raises = _raisers(actions)
+        ahead = _ahead_of(hand, 0.07 if len(raises) > 1 else 0.18) if raises else []
+        if not ahead:
+            return "Nach dieser Erhöhung haben die Gegner oft Besseres."
+        listed = ahead[0] if len(ahead) == 1 else ", ".join(ahead[:-1]) + " und " + ahead[-1]
+        return f"Gegen seine Erhöhung liegst du oft hinten: {listed}."
+    return "Diese Hand trifft zu selten gut genug, um den Einsatz zurückzubringen."
 
 
 TOP_RANK = 12  # ranks up to here (about AKo, TT) really are "the strongest"
 
 
-def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None):
+def _suit_decides(hand, rec_act, spot):
+    """One sentence when the chart says something else for the same two ranks suited/offsuit, else None."""
+    if len(hand) != 3 or spot is None:
+        return None
+    hero_pos, sit, opener_pos, n_limp = spot
+    suited = hand.endswith("s")
+    other, _ = recommend(hand[:2] + ("o" if suited else "s"), hero_pos, sit, opener_pos, n_limp)
+    if other == rec_act:
+        return None
+    if suited:
+        return f"Nur weil beide gleichfarbig sind: ungleichfarbig wäre {ACT_DE[other]} richtig."
+    return f"Nur weil die Farben verschieden sind: gleichfarbig wäre {ACT_DE[other]} richtig."
+
+
+def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None, hero_pos=None, opener_pos=None):
     rank = HAND_RANK.get(hand, 168) + 1
-    pct = max(1, round(100 * rank / 169))
-    facts = [("Deine Hand", f"{hand_words(hand)}, Platz {rank} von 169"),
-             ("Laut Starthand-Tabelle", ACT_DE[rec_act])]
-    if d["to_call"]:
-        pot_eff = _effective_pot(d, actions[:d["n_action"]] if actions is not None else None)
+    before = actions[:d["n_action"]] if actions is not None else []
+    facts = [("Hand-Rang", f"{rank} von 169"),
+             ("Lage", _situation(sit, hero_pos, before, positions or {}))]
+    # "is the call worth it" is not the question when both the table and the player raise
+    price = bool(d["to_call"]) and not (rec_act == "raise" and chosen == "raise")
+    if price:
+        pot_eff = _effective_pot(d, before if actions is not None else None)
         need = d["to_call"] / (pot_eff + d["to_call"])
         facts.append(("Mitgehen kostet", f"{num(d['to_call'] / bb)} bb in einen Pot von {num(pot_eff / bb)} bb"))
         facts.append(("Nötige Gewinnchance", percent(need)))
 
     n_opp = len(d.get("villains") or ())
-    before = actions[:d["n_action"]] if actions is not None else []
-    explain = [_why_move(rec_act, sit, d["to_call"], hand, before, positions)] + _explain_hand(hand)
-    explain.append(f"Von 169 möglichen Starthänden sind {rank - 1} stärker als deine.")
+    spot = (hero_pos, sit, opener_pos, n_limp) if hero_pos else None
+    reason = _suit_decides(hand, rec_act, spot) or _why_move(rec_act, sit, d["to_call"], hand, before)
     close = rec_act in ("raise", "call") and rank > 12
-    if close and n_opp >= 5:
-        explain.append(f"Es ist aber knapp: Noch {n_opp} Gegner können etwas Besseres haben. "
-                       "Weglegen kostet dich hier nur wenig.")
-    if d["to_call"]:
-        explain.append(_explain_price(d["to_call"], pot_eff, bb))
-    explain.append("Die Bewertung folgt einer Starthand-Tabelle. Sie ist eine Faustregel, keine exakte Rechnung.")
     big = "minor" if close else "major"
 
     # one opponent left who raised: hand rank alone says nothing about the price, so compare the two chances
     eq = None
-    seen = actions[:d["n_action"]] if actions is not None else []
-    if d["to_call"] and n_opp == 1:
+    if price and n_opp == 1:
         seat = d["villains"][0]["seat"]
-        if any(a["seat"] == seat and a["type"] == "raise" and not a.get("forced") for a in seen):
-            eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, seen)], random.Random(rank), n=3000)
+        if any(a["seat"] == seat and a["type"] == "raise" and not a.get("forced") for a in before):
+            eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, before)], random.Random(rank), n=3000)
             # a number is only shown when it points the same way as the verdict (or the text weighs both)
             close_call = rec_act == "fold" and chosen == "call" and rank <= 85 and eq >= need
-            if (rec_act == "fold") != (eq < need) and not close_call:
+            if close_call:
+                reason = "Ein Teil der Chance geht verloren, weil du oft vorher aufgeben musst."
+            elif (rec_act == "fold") != (eq < need):
                 eq = None
         if eq is not None:
-            facts.insert(2, ("Deine Gewinnchance (geschätzt)", percent(eq)))
-            explain.insert(len(explain) - 1,
-                           f"Gegen die Hände, mit denen der Gegner erhöht, ist deine Gewinnchance etwa {percent(eq)}. "
-                           f"Nötig sind {percent(need)}. Ein Teil davon geht verloren, weil du oft vorher aufgeben musst.")
+            facts.append(("Deine Gewinnchance (geschätzt)", percent(eq)))
+
+    explain = [reason]
+    if close and (n_opp >= 5 or chosen == "fold"):
+        explain.append("Knapp: Passen kostet fast nichts.")
 
     def r(v, why, best=None, tag=None):
-        return {**_res(v, why, best, tag, facts, explain), "act": act_label(d, chosen),
-                "chance": None if eq is None else percent(eq)}
+        return {**_res(v, why, best, tag, facts, explain, _hand_tags(hand)), "act": act_label(d, chosen),
+                "chart": ACT_DE[rec_act], "chance": None if eq is None else percent(eq)}
 
     if chosen == rec_act or (chosen == "check" and rec_act == "fold"):
         if chosen == "raise" and d.get("to"):
@@ -412,31 +389,23 @@ def postflop(hero, d, chosen, actions, bb):
     facts = [("Du hast", CAT_DE[made] + (" (liegt auf dem Tisch)" if shared else "")),
              ("Gegner in der Hand", str(n)),
              ("Gewinnchance gegen diesen Einsatz (geschätzt)" if d.get("current_bet") else "Gewinnchance (geschätzt)", percent(eq))]
-    explain = []
-    if made == 0:
-        explain.append("Du hast noch nichts getroffen, nur deine höchste Karte zählt.")
-    elif not shared:
-        explain.append(f"Mit deinen Karten und dem Tisch hast du: {CAT_DE[made]}.")
-    else:
-        explain.append(f"Du hast zwar {CAT_DE[made]}, aber das liegt auf dem Tisch. Das haben alle.")
-    explain.append(f"Die Gewinnchance ist eine Schätzung: 400 Mal werden den Gegnern Karten gegeben, "
-                   f"die zu ihrem bisherigen Verhalten passen, und der Rest ausgeteilt. Deine Gewinnchance dabei: etwa {percent(eq)}.")
-    if d.get("current_bet"):
-        explain.append("Jemand hat gesetzt und hält deshalb meist etwas Gutes. Darum ist die Schätzung hier oft "
-                       "niedriger als vor seinem Einsatz.")
-
     def r(v, why, best=None, tag=None):
-        reason = {"Erhöhen": "Warum erhöhen? Du liegst vorne: Schlechtere Hände zahlen noch, und wer auf eine "
-                           "Straße oder einen Flush wartet, muss für die nächste Karte bezahlen.",
-                  "halben bis ganzen Pot setzen": "Warum setzen? Checkst du, zahlt niemand etwas, und die Gegner "
-                                                  "sehen die nächste Karte umsonst.",
-                  "Mitgehen": "Warum mitgehen? Du gewinnst öfter, als der Preis verlangt. Auf Dauer bleibt Geld übrig.",
-                  "Passen": "Warum weglegen? Du gewinnst seltener, als der Preis verlangt. Auf Dauer verlierst du Geld.",
-                  "Checken": "Warum checken? Es kostet nichts." if tag == "too tight" else
-                             "Warum checken? Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz."}.get(best)
-        if tag == "too tight":
-            reason = "Warum nicht passen? Checken kostet nichts, und du kannst mit der nächsten Karte noch gewinnen."
-        return {**_res(v, why, best, tag, facts, ([reason] if reason else []) + explain),
+        bluff = chosen == "raise" and eq < 0.3
+        if bluff:
+            reason = "Ein Bluff gewinnt nur, wenn der Gegner aufgibt."
+        elif tag == "too tight":
+            reason = "Checken kostet nichts, und du kannst den Pot noch gewinnen."
+        elif best is None and v != "ok":
+            reason = None
+        else:
+            reason = {"Erhöhen": "Schlechtere Hände zahlen noch, und wer auf Straße oder Flush wartet, muss bezahlen.",
+                      "halben bis ganzen Pot setzen": "Checkst du, sehen die Gegner die nächste Karte umsonst.",
+                      "Mitgehen": "Du gewinnst öfter, als der Preis verlangt.",
+                      "Passen": "Du gewinnst seltener, als der Preis verlangt.",
+                      "Checken": "Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz.",
+                      }.get(best or {"call": "Mitgehen", "fold": "Passen"}.get(chosen))
+        shown = [f for f in facts if not (f[0] == "Dein Einsatz" and "Du riskierst" in why)]
+        return {**_res(v, why, best, tag, shown, [reason] if reason else []),
                 "act": act_label(d, chosen), "chance": percent(eq)}
 
     bet_word = "Setzen" if d.get("current_bet") == 0 else "Erhöhen"
@@ -453,7 +422,7 @@ def postflop(hero, d, chosen, actions, bb):
         pot_eff = _effective_pot(d, seen)
         need = tc / (pot_eff + tc)
         ev = eq * (pot_eff + tc) - tc
-        explain.append(_explain_price(tc, pot_eff, bb))
+        facts.append(("Mitgehen kostet", f"{num(tc / bb)} bb in einen Pot von {num(pot_eff / bb)} bb"))
         facts.append(("Nötig zum Mitgehen", percent(need)))
         facts.append(("Mitgehen bringt im Schnitt", ("+" if ev > 0 else "") + num(ev / bb) + " bb"))
         chance = f"Deine Gewinnchance: etwa {percent(eq)}, nötig: {percent(need)}."
@@ -506,8 +475,6 @@ def postflop(hero, d, chosen, actions, bb):
     smaller = "kleiner setzen oder checken"
     if eq < 0.3:
         facts.append(("Als Bluff nötig: Gegner gibt auf", f"in {percent(fold_needed)} der Fälle"))
-        explain.append("Bluffen heißt: Du gewinnst vor allem, wenn der Gegner aufgibt. "
-                       f"Bei diesem Einsatz muss er das öfter als in {percent(fold_needed)} der Fälle tun.")
         if size >= 2.5 or (n > 1 and size >= 1):
             return r("major", f"Riesen-Bluff: Du hast {hand_text}. {price}", "Checken", "bluff")
         if n > 1:

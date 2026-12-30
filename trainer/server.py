@@ -17,7 +17,7 @@ from . import coach, ranges, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import review_hand, aggregate, hand_flags
-from .cards import card_str, decider, describe_full, hand_class, num
+from .cards import card_str, hand_class, num
 from .db import DB
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -241,7 +241,8 @@ class App:
             sit, opener_pos, n_limp = ranges.classify_preflop(seen, hero.idx, lambda i: g.seats[i].position)
             rec_act, _ = ranges.recommend(hand, hero.position, sit, opener_pos, n_limp)
             simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen,
-                                   positions={s.idx: s.position for s in g.seats})
+                                   positions={s.idx: s.position for s in g.seats},
+                                   hero_pos=hero.position, opener_pos=opener_pos)
         else:
             simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb)
         # the situation as it was at this moment: what "copy for an AI" hands on
@@ -293,13 +294,8 @@ class App:
                            "cards": [card_str(c) for c in s["cards"]]}
                           for s in g.record["seats"]],
             }
-            if g.showdown:  # say which hand won and what decided it
-                won = g.record["seats"][g.record["winners"][0]]
-                me = g.record["seats"][0]
-                text = describe_full(won["hand_value"])
-                if not me["folded"] and 0 not in g.record["winners"] and decider(won["hand_value"], me["hand_value"]):
-                    text += f", {decider(won['hand_value'], me['hand_value'])}"
-                st["result"]["detail"] = text
+            st.update(line=walk.result_line(g.record), best=walk.winning_cards(g.record),
+                      winners=walk.real_winners(g.record), pot=walk.shown_pot([s["invested"] for s in g.record["seats"]]))
         return st
 
     def stats(self):
