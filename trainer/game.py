@@ -20,6 +20,8 @@ POS_NAMES = {
 
 
 class Seat:
+    out = False  # not dealt into the current hand (no chips when it started)
+
     def __init__(self, idx, name, stack, is_hero=False, bot=None):
         self.idx = idx
         self.name = name
@@ -70,6 +72,14 @@ class Game:
                 return i
         return None
 
+    def next_dealt(self, i):
+        """Next seat after i that takes part in this hand."""
+        for _ in range(self.n):
+            i = self.next_idx(i)
+            if not self.seats[i].out:
+                break
+        return i
+
     def players_in_hand(self):
         return [s for s in self.seats if not s.folded]
 
@@ -88,20 +98,24 @@ class Game:
         return sum(s.invested for s in self.seats)
 
     def positions(self):
-        names = POS_NAMES[self.n]
-        out = {}
-        for k in range(self.n):
-            out[(self.button + k) % self.n] = names[k]
-        return out
+        order = [(self.button + k) % self.n for k in range(self.n)]
+        dealt = [i for i in order if not self.seats[i].out]
+        names = POS_NAMES[len(dealt)]
+        return {**{i: "" for i in order}, **dict(zip(dealt, names))}
 
     # ----------------------------------------------------------- lifecycle
     def new_hand(self, reset_stacks=None):
+        if reset_stacks is None and sum(s.stack > 0 for s in self.seats) < 2:
+            raise ValueError("Kein Gegner mehr am Tisch: Setz zuerst einen neuen Spieler.")
         self.hand_no += 1
-        self.button = self.next_idx(self.button)
         for s in self.seats:
             if reset_stacks is not None:
                 s.stack = reset_stacks
             s.reset_hand()
+            s.out = s.stack <= 0
+            s.folded = s.out  # an empty seat is out of everything that follows
+        dealt = [s for s in self.seats if not s.out]
+        self.button = self.next_dealt(self.button)
         pos = self.positions()
         for s in self.seats:
             s.position = pos[s.idx]
@@ -118,14 +132,14 @@ class Game:
         self.actions = []
         self.hero_decisions = []
         self.n_raises_street = 0
-        for s in self.seats:
+        for s in dealt:
             s.cards = [self.deck.pop(), self.deck.pop()]
         # blinds
-        if self.n == 2:
-            sb_idx, bb_idx = self.button, self.next_idx(self.button)
+        if len(dealt) == 2:
+            sb_idx, bb_idx = self.button, self.next_dealt(self.button)
         else:
-            sb_idx = self.next_idx(self.button)
-            bb_idx = self.next_idx(sb_idx)
+            sb_idx = self.next_dealt(self.button)
+            bb_idx = self.next_dealt(sb_idx)
         self._post(self.seats[sb_idx], self.sb, "sb")
         self._post(self.seats[bb_idx], self.bb, "bb")
         self.current_bet = self.bb
@@ -133,9 +147,12 @@ class Game:
         self.to_act = self.next_active(bb_idx)
         self.record = {
             "hand_no": self.hand_no, "ts": time.time(), "bb": self.bb,
-            "button": self.button, "n_players": self.n,
+            "button": self.button, "n_players": len(dealt),
         }
-        self._run_bots()
+        if self.to_act is None:  # short stacks: the blinds already put everybody all-in
+            self._next_street()
+        else:
+            self._run_bots()
 
     def _post(self, seat, amt, kind):
         amt = min(amt, seat.stack)
@@ -384,7 +401,7 @@ class Game:
                 "cards": list(s.cards), "start_stack": s.start_stack, "invested": s.invested,
                 "won": s.won, "net": s.won - s.invested, "folded": s.folded,
                 "hand_value": s.hand_value, "hand_name": describe(s.hand_value) if s.hand_value is not None else None,
-                "bot": s.bot.style if s.bot else None,
+                "bot": s.bot.style if s.bot else None, "out": s.out,
             } for s in self.seats],
             "street_reached": STREETS[self.street],
         })
@@ -408,8 +425,10 @@ class Game:
             "seats": [{
                 "idx": s.idx, "name": s.name, "is_hero": s.is_hero, "position": s.position,
                 "stack": s.stack, "invested": s.invested, "street_invested": s.street_invested,
-                "folded": s.folded, "allin": s.allin, "won": s.won,
-                "cards": [card_str(c) for c in s.cards] if (s.is_hero or (self.over and (reveal_all or (self.showdown and not s.folded)))) else (["??", "??"] if not s.folded or not self.over else []),
+                "folded": s.folded, "allin": s.allin, "won": s.won, "out": s.out,
+                # no chips between two hands: the seat can take a new player
+                "free": self.over and not s.is_hero and s.stack <= 0,
+                "cards": [] if not s.cards else [card_str(c) for c in s.cards] if (s.is_hero or (self.over and (reveal_all or (self.showdown and not s.folded)))) else (["??", "??"] if not s.folded or not self.over else []),
                 "hand_name": describe(s.hand_value) + (" (Tisch)" if on_board(s.cards, self.board) else "") if (self.over and s.hand_value is not None) else None,
                 "style": s.bot.style if s.bot else "hero",
             } for s in self.seats],

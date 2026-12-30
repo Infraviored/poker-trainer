@@ -365,6 +365,18 @@ table.facts td:last-child{text-align:right}
  .rp-row .act{font-size:12px;padding:0 1px}
 }
 
+/* a seat without a player: the whole box is the button */
+.seat.free.empty{opacity:1}
+.seat.free.empty .box{border-style:dashed}
+.seat.free.empty .name{color:var(--muted)}
+.seat .gap{display:flex;align-items:center;justify-content:center;min-height:52px}
+.seat .addp{display:inline-block;border:1px dashed var(--accent);border-radius:8px;color:#cfe3ff;font-weight:700;font-size:12px;line-height:1.25;padding:3px 6px}
+@media (max-width:600px), (orientation:landscape) and (max-height:500px) and (pointer:coarse){
+ .seat .gap{height:calc(var(--occ) + 30px);min-height:0}
+ .seat .slot .addp{font-size:10px;letter-spacing:-.2px;line-height:13px;padding:0;border:0;text-decoration:underline}
+ .seat .gap .addp{font-size:11.5px;padding:2px 4px}
+}
+
 /* the little "i" on every opponent; the whole box is the touch target */
 .seat:not(.hero) .box{cursor:pointer;position:relative}
 .seat .info{display:inline-block;width:9px;height:9px;margin-left:2px;border-radius:50%;border:1px solid currentColor;color:var(--muted);font:italic 400 7px/9px Georgia,serif;text-align:center;vertical-align:1px;opacity:.75}

@@ -11,7 +11,7 @@ from itertools import accumulate
 from . import rangemodel
 from .bots import HAND_RANK, top_percent
 from .cards import category, eval7, hand_class, num, on_board, percent
-from .ranges import at_edge, recommend
+from .ranges import at_edge, chart_position, recommend
 
 CAT_DE = ["nur hohe Karte", "ein Paar", "zwei Paare", "Drilling", "Straße",
           "Flush", "Full House", "Vierling", "Straight Flush"]
@@ -233,7 +233,7 @@ def _suit_decides(hand, rec_act, spot):
     return f"Nur weil die Farben verschieden sind: gleichfarbig wäre {ACT_DE[other]} richtig."
 
 
-def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None, hero_pos=None, opener_pos=None, styles=None):
+def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None, hero_pos=None, opener_pos=None, styles=None, n_players=None):
     rank = HAND_RANK.get(hand, 168) + 1
     before = actions[:d["n_action"]] if actions is not None else []
     facts = [("Hand-Rang", f"{rank} von 169"),
@@ -247,7 +247,7 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
         facts.append(("Nötige Gewinnchance", percent(need)))
 
     n_opp = len(d.get("villains") or ())
-    spot = (hero_pos, sit, opener_pos, n_limp) if hero_pos else None
+    spot = (chart_position(hero_pos, n_players), sit, opener_pos, n_limp) if hero_pos else None
     reason = _suit_decides(hand, rec_act, spot) or _why_move(rec_act, sit, d["to_call"], hand, before)
     edge = spot is not None and at_edge(hand, *spot)
     big = "minor" if rank > 12 else "major"

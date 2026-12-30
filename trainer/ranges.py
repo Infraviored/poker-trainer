@@ -151,6 +151,14 @@ def vs_open_bucket(hero_pos, opener_pos):
 TIGHTER = {"BTN": "CO", "CO": "HJ", "HJ": "MP", "MP": "UTG+1", "UTG+1": "UTG", "SB": "CO"}
 
 
+def chart_position(pos, n_players):
+    """The chart to open with. The charts are named for eight players; with five to seven the
+    first to act has fewer players behind him than eight-handed, so he gets a later chart."""
+    if pos == "UTG":
+        return {5: "HJ", 6: "MP", 7: "UTG+1"}.get(n_players, pos)
+    return pos
+
+
 def classify_preflop(actions, hero_idx, pos_of_seat):
     """From preflop actions so far: (situation, opener_pos, n_limpers).
     situation: 'rfi' | 'limped' | 'vs_open' | 'vs_3bet' | 'vs_4bet+'"""

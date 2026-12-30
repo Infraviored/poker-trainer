@@ -32,10 +32,20 @@
     if (Date.now() < lockUntil && e.target.closest("#playbar, #panel")) { e.stopPropagation(); e.preventDefault(); return; }
     // opponents' seats explain the player; a position badge (and your own seat) explains the position
     const seat = e.target.closest("#seats .seat:not(.hero)");
+    if (seat && seat.dataset.free) return seatPlayer(+seat.dataset.idx);
     if (seat && !e.target.closest(".pos")) return showPlayer(+seat.dataset.idx);
     const t = e.target.closest("[data-pos]");
     if (t && $("#t-" + t.dataset.pos.replace("+", ""))) showTerm("t-" + t.dataset.pos.replace("+", ""));
   }, true);
+  async function seatPlayer(idx) {
+    if (replay || busy || Date.now() < lockUntil) return;
+    if (!S.over) return hint("Ein neuer Spieler kommt zwischen zwei Händen dazu.");
+    busy = true;
+    try {
+      const st = await api("/api/seat", { idx });
+      if (st.error) hint(st.error); else render(st);
+    } finally { busy = false; }
+  }
   function showPlayer(idx) {
     const st = replay ? frameState() : S, s = st && st.seats[idx], info = S && s && S.styles[s.style];
     if (!info) return;
@@ -143,22 +153,30 @@
       const res = net ? `<span class="res ${net > 0 ? "won" : "lost"}">${sign(bb(net))}</span>` : "";
       el.dataset.pos = s.position;
       el.dataset.idx = i;
-      const info = s.is_hero ? "" : `<i class="info" aria-label="Wer ist das?">i</i>`;
-      if (phone) {
+      // without chips: out of this hand, or bust at its end (his last cards stay on screen then)
+      const gone = !s.is_hero && (s.free || (s.out && !(s.stack > 0)));
+      const empty = gone && !(s.cards || []).length;
+      const add = gone && s.free && !st.replay ? '<span class="addp">+ Neuer Spieler</span>' : "";
+      if (gone) { el.classList.add("free"); el.dataset.free = "1"; }
+      if (empty) el.classList.add("empty");
+      const info = s.is_hero || gone ? "" : `<i class="info" aria-label="Wer ist das?">i</i>`;
+      if (empty) {
+        el.innerHTML = `<div class="box"><div class="name">Platz frei</div><div class="gap">${add ? '<span class="addp">+ Neuer<br>Spieler</span>' : ""}</div></div>`;
+      } else if (phone) {
         // every seat has the same fixed lines, so nothing moves when bets, names and results come and go
         const stack = s.allin && !st.over ? "All-in" : !s.is_hero && st.over && s.hand_name ? s.hand_name : `${fmt(bb(s.stack), 1)} bb`;
         const hn = s.is_hero && s.hand_name ? `<span class="hn">${s.hand_name}</span>` : "";
         // opponents: the position shares the stack line, so it never covers a name; a shown hand takes the line
-        const line = s.is_hero ? stack : st.over && s.hand_name ? stack : `${pos}${stack}`;
-        el.innerHTML = `<div class="box">${s.is_hero ? pos : ""}<div class="name">${s.name}${info}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
+        const line = s.is_hero || (st.over && s.hand_name) ? stack : `${s.position ? pos : "neu · "}${stack}`;
+        el.innerHTML = `<div class="box">${s.is_hero ? pos : ""}<div class="name">${s.name}${info}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${add || `${hn}${res || chip}`}</div></div>`;
       } else {
-        el.innerHTML = `<div class="box">${pos}
+        el.innerHTML = `<div class="box">${s.position ? pos : ""}
         ${net ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
         <div class="name">${s.name}${info}</div>
         <div class="style">${styles && styles[s.style] ? styles[s.style].label : ""}</div>
         <div class="stack">${fmt(bb(s.stack), 1)} bb${s.allin && !st.over ? " · All-in" : ""}</div>
         <div class="cards"></div>
-        <div class="handname">${s.hand_name || ""}</div></div>`;
+        <div class="handname">${add || s.hand_name || ""}</div></div>`;
       }
       const cs = el.querySelector(".cards");
       (s.cards || []).forEach(c => cs.appendChild(mark(cardEl(c, true), c, st.winners.includes(i))));
@@ -196,7 +214,7 @@
       const r = st.result;
       const hero = r.seats[0];
       // who won and why is the line at the table; here only the money
-      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>Pot ${fmt(bb(st.pot), 1)} bb${(st.runout || []).length ? "<br>Blasse Karten: nicht mehr ausgeteilt" : ""}</span>`;
+      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>${st.need_player ? "Alle Gegner sind raus.<br>Tippe auf einen freien Platz." : `Pot ${fmt(bb(st.pot), 1)} bb${(st.runout || []).length ? "<br>Blasse Karten: nicht mehr ausgeteilt" : ""}`}</span>`;
     }
 
     renderCoach(st.coach);
@@ -211,7 +229,7 @@
   const reading = () => !!replay || !$("#sheet").classList.contains("hidden") || document.body.classList.contains("panel");
   function scheduleDeal() {
     clearTimeout(autoTimer);
-    if (S && S.over && $("#autodeal").checked) autoTimer = setTimeout(() => (reading() ? scheduleDeal() : next()), Math.max(300, parseInt($("#delay").value || "0", 10)));
+    if (S && S.over && !S.need_player && $("#autodeal").checked) autoTimer = setTimeout(() => (reading() ? scheduleDeal() : next()), Math.max(300, parseInt($("#delay").value || "0", 10)));
   }
 
   let lastLogged = { hand: -1, n: 0, street: null };
@@ -330,7 +348,7 @@
       meine_karten: show(cardsFromInts(hero.cards)),
       tischkarten: show(cardsFromInts(raw.board)),
       nicht_mehr_ausgeteilt: raw.runout && raw.runout.length ? show(cardsFromInts(raw.runout)) : undefined,
-      spieler: raw.seats.map(s => ({ name: s.name, position: s.position, karten: show(cardsFromInts(s.cards)), blatt: s.hand_name || undefined, gepasst: s.folded, ergebnis_bb: chips(s.net) })),
+      spieler: raw.seats.filter(s => !s.out).map(s => ({ name: s.name, position: s.position, karten: show(cardsFromInts(s.cards)), blatt: s.hand_name || undefined, gepasst: s.folded, ergebnis_bb: chips(s.net) })),
       phasen: h.analysis.streets.map(s => ({
         phase: s.label, tisch: show(s.board), ausgeteilt: s.dealt, nach_meinem_ausstieg: s.after_exit, verlauf: s.actions, mein_blatt: s.made,
         gewinnchance_geschaetzt: s.chances.length ? Object.fromEntries(s.chances) : undefined, gewinnchance_mit_echten_karten: s.chance_real === null ? undefined : pct(s.chance_real),
@@ -458,6 +476,7 @@
     checkVersion();
     clearTimeout(autoTimer);
     if (replay || busy || !S || !S.over) return;
+    if (S.need_player) return hint("Alle Gegner sind raus. Tippe auf einen freien Platz, dann kommt ein neuer Spieler.");
     busy = true;
     try { render(await api("/api/next", {})); } finally { busy = false; }
   }
@@ -704,7 +723,7 @@
       const who = seat.is_hero ? `<span class="me">Du</span>` : esc(seat.name);
       log += `<div>${who} (${seat.position}) ${actText(a, seat.is_hero, a.amount / raw.bb, a.to / raw.bb)}</div>`;
     });
-    const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>Du</b>" : esc(s.name)} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">gepasst</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
+    const seats = raw.seats.filter(s => !s.out).map(s => `<tr><td>${s.is_hero ? "<b>Du</b>" : esc(s.name)} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">gepasst</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
     const extra = `<details class="guide"><summary>Alle Karten und Verlauf</summary><table class="t"><tr><th>Spieler</th><th>Karten</th><th>Blatt</th><th>bb</th></tr>${seats}</table><div class="actlog">${log}</div></details>`;
     renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board, cardsFromInts(raw.runout || []));
     showTab("review");
@@ -761,10 +780,10 @@
       <h3>Tisch</h3>
       <div class="set"><label>Spieler</label><select id="cfg-players">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === cfg.players ? "selected" : ""}>${n}</option>`).join("")}</select></div>
       <div class="set"><label>Modus</label><select id="cfg-mode" style="width:auto">
-        <option value="practice" ${cfg.mode === "practice" ? "selected" : ""}>Üben – jede Hand mit vollem Stapel</option>
-        <option value="cash" ${cfg.mode === "cash" ? "selected" : ""}>Cashgame – Stapel bleibt, bei Pleite neu</option></select></div>
+        <option value="cash" ${cfg.mode === "cash" ? "selected" : ""}>Cashgame – Stapel bleiben</option>
+        <option value="practice" ${cfg.mode === "practice" ? "selected" : ""}>Üben – jede Hand mit vollem Stapel</option></select></div>
       <div class="set"><label>${cfg.mode === "cash" ? "Einkauf (bb)" : "Stapel (bb)"}</label><input type="number" id="cfg-stack" value="${cfg.stack_bb}" min="10" max="500"></div>
-      ${cfg.mode === "cash" ? '<p class="muted" style="font-size:12px;margin:-4px 0 10px">Dein Stapel bleibt von Hand zu Hand. Pleite → du kaufst automatisch neu ein. Zwischen zwei Händen kannst du <b>auffüllen</b>. Gegner kaufen unter 20 bb nach.</p>' : ""}
+      ${cfg.mode === "cash" ? '<p class="muted" style="font-size:12px;margin:-4px 0 10px">Alle Stapel bleiben von Hand zu Hand. Bist du pleite, kaufst du automatisch neu ein, und zwischen zwei Händen kannst du <b>auffüllen</b>. Ein Gegner ohne Chips ist raus: Tippe auf seinen freien Platz, dann kommt ein neuer Spieler.</p>' : ""}
       <div class="set"><label>Am Ende alle Karten zeigen</label><input type="checkbox" id="cfg-reveal" ${cfg.reveal_all ? "checked" : ""}></div>
       <h3>Gegner</h3>
       <div class="presets-row">${presetBtns}</div>

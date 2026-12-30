@@ -213,7 +213,7 @@ def build(records):
             extra.append(f"n={stats[chances]}")
         out.append(f"- {label}: {num(value)}" + (f" ({', '.join(extra)})" if extra else ""))
 
-    styles = Counter(s["bot"] for _, rec, _ in records for s in rec["seats"] if not s["is_hero"] and s.get("bot") in STYLES)
+    styles = Counter(s["bot"] for _, rec, _ in records for s in rec["seats"] if not s["is_hero"] and not s.get("out") and s.get("bot") in STYLES)
     out.append("\n## Gegnertypen")
     out += [f"- {STYLES[k]['label']}: {STYLE_INFO[k]['desc']} Gegen ihn: {STYLE_INFO[k]['exploit']}" for k, _ in styles.most_common()]
 

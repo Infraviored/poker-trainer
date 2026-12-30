@@ -229,6 +229,8 @@ class TableMemory:
         if rec:
             acts = [a for a in rec["actions"] if not a["forced"]]
             for st in rec["seats"]:
+                if st.get("out"):
+                    continue
                 i = st["idx"]
                 d = self.seat.setdefault(i, {"hands": 0.0, "vpip": 0.0, "pfr": 0.0, "agg": 0.0})
                 for k in d:
@@ -414,7 +416,8 @@ class Bot:
         hand = hand_class(*seat.cards)
         sit, opener_pos, n_limp = ranges.classify_preflop(
             game.actions, seat.idx, lambda i: game.seats[i].position)
-        r_set, c_set, default, _ = ranges.situation_ranges(seat.position, sit, opener_pos, n_limp)
+        r_set, c_set, default, _ = ranges.situation_ranges(
+            ranges.chart_position(seat.position, game.record["n_players"]), sit, opener_pos, n_limp)
         p = self.p
         bb = game.bb
         pos = seat.position

@@ -109,6 +109,9 @@ for _ in range(400):
         assert "cards" not in json.dumps(c)
         seen.add((c["street"], c["verdict"]))
     assert all(d["simple"] for d in app.last_review["decisions"])
+    for s in app.game.seats[1:]:
+        if s.stack == 0:
+            app.seat_player(s.idx)
     assert app.next_hand()["coach"] is None or app.game.over
 app.stats()
 print("ok", len(seen), "street/verdict combinations")

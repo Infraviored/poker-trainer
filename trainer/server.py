@@ -40,12 +40,12 @@ DEFAULT_CFG = {
     # each bot: a style key, or {"style": key, "params": {knob: value}} (knobs in bots.KNOBS)
     "bots": list(TABLE_PRESETS["live12"]["bots"]),
     # practice: everyone restarts at stack_bb every hand.
-    # cash: stacks carry over; hero auto-rebuys when busted, can top up between hands; short bots rebuy.
-    "mode": "practice",
+    # cash: stacks carry over; hero auto-rebuys when busted and can top up between hands; a bot without
+    #       chips is out until the hero seats a new player.
+    "mode": "cash",
+    "carry_over": True,  # stored settings without this mark were made when practice was the default
     "reveal_all": True,
 }
-BOT_REBUY_BELOW_BB = 20
-
 
 # what has to survive a reload of the page (Android drops background tabs)
 SESSION_KEYS = ("cfg", "game", "memory", "last_review", "last_coach", "last_hand_id", "replace_id", "session_start",
@@ -87,6 +87,8 @@ class App:
                 data = pickle.load(f)
             for k in SESSION_KEYS:
                 setattr(self, k, data[k])
+            if not self.cfg.get("carry_over"):  # once: stacks carry over now; practice stays selectable
+                self.cfg = {**self.cfg, "mode": "cash", "carry_over": True}
             self.rng = self.game.rng
             self.state()
             return True
@@ -101,7 +103,8 @@ class App:
         if "mode" not in cfg and "reset_stacks" in cfg:  # legacy key
             c["mode"] = "practice" if cfg["reset_stacks"] else "cash"
         if c["mode"] not in ("practice", "cash"):
-            c["mode"] = "practice"
+            c["mode"] = "cash"
+        c["carry_over"] = True
         n = max(2, min(8, int(c["players"])))
         c["stack_bb"] = max(10, min(500, int(c["stack_bb"])))
         stack = c["stack_bb"] * 100
@@ -139,7 +142,29 @@ class App:
     def _buyin(self):
         return int(self.cfg["stack_bb"]) * 100
 
+    def _need_player(self):
+        return self.cfg["mode"] == "cash" and not any(s.stack > 0 for s in self.game.seats if not s.is_hero)
+
+    def seat_player(self, idx):
+        """A new player of the seat's configured type takes a free seat; dealt in from the next hand."""
+        g = self.game
+        if not g.over:
+            raise ValueError("Ein neuer Spieler kommt zwischen zwei Händen dazu")
+        if not 0 < idx < g.n or g.seats[idx].stack > 0:
+            raise ValueError("Dieser Platz ist nicht frei")
+        b, seat = self.cfg["bots"][idx - 1], g.seats[idx]
+        seat.bot = Bot(b["style"], self.rng, memory=self.memory, overrides=b["params"])
+        seat.stack = self._buyin()
+        seat.reset_hand()
+        seat.out = seat.folded = True  # not part of the hand on screen
+        seat.position = ""
+        self.memory.seat.pop(idx, None)  # nothing is known about the new one
+        self.notices = [f"{seat.name} ist neu am Tisch: {seat.stack // g.bb} bb"]
+        return self.state()
+
     def _deal(self):
+        if self.game.hand_no and self._need_player():
+            raise ValueError("Alle Gegner sind raus. Tippe auf einen freien Platz und setz einen neuen Spieler.")
         self.undo_stack = []
         self.replace_id = None
         g = self.game
@@ -155,9 +180,6 @@ class App:
                         s.stack += buyin
                         self.session_buyins += 1
                         self.notices.append(f"Pleite. Neu eingekauft (Nr. {self.session_buyins - 1}): +{buyin // g.bb} bb")
-                elif s.stack < g.bb * BOT_REBUY_BELOW_BB:
-                    s.stack = buyin
-                    self.notices.append(f"{s.name} kauft nach: {buyin // g.bb} bb")
             g.new_hand()
         if g.over:  # everyone folded to hero's blind before acting (rare: all-in blinds)
             self._finish()
@@ -240,10 +262,11 @@ class App:
         if d["street"] == "preflop":
             hand = hand_class(*hero.cards)
             sit, opener_pos, n_limp = ranges.classify_preflop(seen, hero.idx, lambda i: g.seats[i].position)
-            rec_act, _ = ranges.recommend(hand, hero.position, sit, opener_pos, n_limp)
+            n_dealt = g.record["n_players"]
+            rec_act, _ = ranges.recommend(hand, ranges.chart_position(hero.position, n_dealt), sit, opener_pos, n_limp)
             simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen,
                                    positions={s.idx: s.position for s in g.seats},
-                                   hero_pos=hero.position, opener_pos=opener_pos, styles=styles)
+                                   hero_pos=hero.position, opener_pos=opener_pos, styles=styles, n_players=n_dealt)
         else:
             simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb, styles)
         # the situation as it was at this moment: what "copy for an AI" hands on
@@ -266,6 +289,7 @@ class App:
         st["hand_no"] = self.last_hand_id if g.over and self.last_hand_id else self.replace_id or self.db.next_id()
         st["coach"] = self.last_coach
         st["can_undo"] = bool(self.undo_stack)
+        st["need_player"] = g.over and self._need_player()
         st["styles"] = {k: {"label": v["label"], **STYLE_INFO[k]} for k, v in STYLES.items()}
         st["knobs"] = KNOBS
         st["style_defaults"] = {k: {kn["key"]: v[kn["key"]] for kn in KNOBS} for k, v in STYLES.items()}
@@ -371,6 +395,8 @@ def dispatch(app, method, url, body=None):
                     st = app.undo()
                 elif path == "/api/next":
                     st = app.next_hand()
+                elif path == "/api/seat":
+                    st = app.seat_player(int(body.get("idx", -1)))
                 elif path == "/api/topup":
                     st = app.topup()
                 elif path == "/api/new_table":

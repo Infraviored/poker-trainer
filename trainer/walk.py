@@ -206,7 +206,7 @@ def analyze(rec, review):
         else:
             seen = [a for a in actions if STREETS.index(a["street"]) <= i]
             gone = {a["seat"] for a in seen if a["type"] == "fold"}
-            villains = [s["idx"] for s in seats if s["idx"] != hero["idx"] and s["idx"] not in gone]
+            villains = [s["idx"] for s in seats if s["idx"] != hero["idx"] and s["idx"] not in gone and not s.get("out")]
         # one chance per situation: where hero acted it is the number of the verdict, never a second estimate
         mine_here = [d for d in review["decisions"] if d["street"] == street]
         chances, real = [], None
@@ -247,7 +247,8 @@ def replay(rec, review=None):
     """Table states for stepping through the hand, shaped like Game.state(), all cards open."""
     bb = rec["bb"]
     seats = [{"idx": s["idx"], "name": _name(s), "is_hero": s["is_hero"], "position": s["position"],
-              "stack": s["start_stack"], "invested": 0, "street_invested": 0, "folded": False, "allin": False,
+              "stack": s["start_stack"], "invested": 0, "street_invested": 0, "folded": bool(s.get("out")), "allin": False,
+              "out": bool(s.get("out")),
               "won": 0, "cards": [card_str(c) for c in s["cards"]], "hand_name": None,
               "style": s.get("bot") or "hero"} for s in rec["seats"]]
     board = [card_str(c) for c in rec["board"]]

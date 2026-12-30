@@ -56,10 +56,10 @@ def _grade(rec, d, hero, hand):
     if d["street"] != "preflop":
         return live.postflop(hero["cards"], d, chosen, rec["actions"], bb, styles), None
     sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
-    rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
+    rec_act, label = ranges.recommend(hand, ranges.chart_position(hero["position"], rec["n_players"]), sit, opener_pos, n_limp)
     simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
                           positions={s["idx"]: s["position"] for s in rec["seats"]},
-                          hero_pos=hero["position"], opener_pos=opener_pos, styles=styles)
+                          hero_pos=hero["position"], opener_pos=opener_pos, styles=styles, n_players=rec["n_players"])
     return simple, (sit, opener_pos, n_limp, rec_act, label)
 
 
@@ -113,7 +113,7 @@ def review_hand(rec):
         if spot:
             sit, opener_pos, n_limp, rec_act, label = spot
             out.update({"situation": sit, "recommended": rec_act, "chart": label})
-            out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb)
+            out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb, rec["n_players"])
         else:
             vill = [v["cards"] for v in d["villains"]]
             eq_known = equity(hero["cards"], vill, d["board"], n=400, rng=_rng)
@@ -136,7 +136,7 @@ def _range_line(name, r):
     return f"{name} ({r.pct():.1f}% of hands): {r.text}"
 
 
-def _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb):
+def _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb, n_players):
     """Human-readable calculation steps for a preflop decision."""
     L = []
     pot, tc, to = d["pot"], d["to_call"], d.get("to")
@@ -147,7 +147,7 @@ def _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb):
     tier = f"top {pct:.0f}%" if pct <= 50 else f"bottom {100 - pct:.0f}%"
     L.append(f"Hand {hand} ({_cards(hero['cards'])}): strength rank {rank} of 169 ({tier} of starting hands), "
              f"{_p(pf_eq)} equity vs one random hand")
-    r_set, c_set, default, _ = ranges.situation_ranges(hero["position"], sit, opener_pos, n_limp)
+    r_set, c_set, default, _ = ranges.situation_ranges(ranges.chart_position(hero["position"], n_players), sit, opener_pos, n_limp)
     if sit in ("rfi", "limped"):
         where = "folded to you" if sit == "rfi" else f"{n_limp} limper{'s' if n_limp > 1 else ''} in front"
         L.append(f"Spot: {hero['position']}, {where} → chart “{label}”")
