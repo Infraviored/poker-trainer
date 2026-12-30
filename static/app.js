@@ -125,7 +125,7 @@
 
     // log
     renderLog(st);
-    if (over && st.review) { renderReview(st.review, st.hand_id); statsDirty = true; if ($("#tab-stats").classList.contains("on")) loadStats(); if ($("#tab-history").classList.contains("on")) loadHistory(); }
+    if (over && st.review) { renderReview(st.review, st.hand_id, "", st.seats[0].cards, st.board); statsDirty = true; if ($("#tab-stats").classList.contains("on")) loadStats(); if ($("#tab-history").classList.contains("on")) loadHistory(); }
     if (over && $("#autodeal").checked) {
       clearTimeout(autoTimer);
       autoTimer = setTimeout(next, parseInt($("#delay").value || "0", 10));
@@ -133,11 +133,12 @@
   }
 
   let lastLogged = { hand: -1, n: 0, street: null };
+  const logStack = [];  // the log as it was before each of my actions, for undo
   function renderLog(st) {
     if (st.hand_no !== lastLogged.hand) {
       $("#log").innerHTML = ""; lastLogged = { hand: st.hand_no, n: 0, street: null };
       (st.notices || []).forEach(t => logLine(`<span class="notice">${esc(t)}</span>`));
-      logLine(`<span class="st">— Hand #${st.hand_no} · you are ${st.seats[0].position}${st.session.mode === "cash" ? ` · stack ${fmt(bb(st.seats[0].stack), 1)} bb` : ""} —</span>`);
+      logLine(`<span class="st">— Hand #${st.hand_no} · you are ${st.seats[0].position} · ${(st.seats[0].cards || []).map(c => (c[0] === "T" ? "10" : c[0]) + SUIT[c[1]]).join(" ")}${st.session.mode === "cash" ? ` · stack ${fmt(bb(st.seats[0].stack), 1)} bb` : ""} —</span>`);
     }
     const acts = st.last_actions.filter(a => a.n >= lastLogged.n);
     acts.forEach(a => {
@@ -207,6 +208,7 @@
   async function act(kind, to) {
     if (busy || !S || S.over || !S.legal) return;
     busy = true;
+    logStack.push({ html: $("#log").innerHTML, at: { ...lastLogged } });
     try { render(await api("/api/act", { action: kind, to: Math.round((to || 0) * S.bb) })); } finally { busy = false; }
   }
   const fold = () => act("fold");
@@ -217,13 +219,15 @@
   let saved = [], copied = false;
   try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || []; } catch (e) { saved = []; }
   const storeSaved = () => { try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* kept for this visit only */ } };
-  const savedIndex = () => saved.findIndex(h => S && h.nr === S.hand_id);
+  const savedIndex = (id) => saved.findIndex(h => h.nr === id);
+  let reviewId = null;
   function updateSaveButtons() {
     const over = !!(S && S.over);
     $("#btn-save").classList.toggle("hidden", !over || !S.hand_id);
-    $("#btn-save").textContent = savedIndex() < 0 ? "Merken" : "Gemerkt ✓";
-    $("#btn-copy").classList.toggle("hidden", !over || !saved.length);
-    $("#btn-copy").textContent = copied ? `Kopiert ✓` : `Kopieren (${saved.length})`;
+    $("#btn-save").textContent = savedIndex(S && S.hand_id) < 0 ? "Merken" : "Gemerkt ✓";
+    const rs = $("#rv-save"); if (rs) rs.textContent = savedIndex(reviewId) < 0 ? "Merken" : "Gemerkt ✓";
+    $("#btn-copy").disabled = !saved.length;
+    $("#btn-copy").textContent = copied ? `Kopiert ✓` : saved.length ? `Gemerkte Hände kopieren (${saved.length})` : "Kopieren: erst eine Hand merken";
   }
   function handForAI(id, h) {
     const raw = h.raw, chips = (x) => Math.round(x / raw.bb * 10) / 10;
@@ -245,11 +249,11 @@
       bewertung_des_trainers: (h.review.decisions || []).map(d => ({ phase: d.street, meine_aktion: d.chosen, urteil: WORD[d.verdict], warum: d.simple ? d.simple.why : d.text, besser: (d.simple && d.simple.best) || undefined, zahlen: d.simple ? Object.fromEntries(d.simple.facts) : undefined })),
     };
   }
-  async function toggleSave() {
-    if (!S || !S.over || !S.hand_id) return;
-    const i = savedIndex();
+  async function toggleSave(id) {
+    if (!id) return;
+    const i = savedIndex(id);
     if (i >= 0) saved.splice(i, 1);
-    else saved.push(handForAI(S.hand_id, await api("/api/hand/" + S.hand_id)));
+    else saved.push(handForAI(id, await api("/api/hand/" + id)));
     copied = false; storeSaved(); updateSaveButtons();
   }
   async function copySaved() {
@@ -266,7 +270,7 @@
     }
     copied = true; updateSaveButtons();
   }
-  $("#btn-save").onclick = toggleSave; $("#btn-copy").onclick = copySaved;
+  $("#btn-save").onclick = () => { if (S && S.over) toggleSave(S.hand_id); }; $("#btn-copy").onclick = copySaved;
 
   // a tab left open keeps running the old page: offer a reload once a newer one is published
   async function checkVersion() {
@@ -280,6 +284,12 @@
       b.onclick = () => location.replace(location.pathname + "?v=" + v);
       $("#coachbox").before(b);
     } catch (e) { /* offline: keep playing */ }
+  }
+  async function undo() {
+    if (busy || !S || !S.can_undo) return;
+    clearTimeout(autoTimer);
+    busy = true;
+    try { const st = await api("/api/undo", {}); if (!st.error) { const l = logStack.pop(); if (l) { $("#log").innerHTML = l.html; lastLogged = l.at; } render(st); } } finally { busy = false; }
   }
   async function next() {
     checkVersion();
@@ -341,8 +351,9 @@
     const box = $("#coachbox");
     if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
     box.className = c.verdict;
-    box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span><button id="c-more" class="mini">${coachOpen ? "Weniger" : "Warum?"}</button></div>
+    box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span>${S && S.can_undo ? '<button id="c-undo" class="mini">↩ Zurück</button>' : ""}<button id="c-more" class="mini">${coachOpen ? "Weniger" : "Warum?"}</button></div>
       <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? explainHTML(c.explain) + factsHTML(c.facts) : ""}`;
+    if ($("#c-undo")) $("#c-undo").onclick = undo;
     $("#c-more").onclick = () => { coachOpen = !coachOpen; renderCoach(c); };
   }
 
@@ -357,14 +368,18 @@
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
       <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
   }
-  function renderReview(rv, handId, extra) {
+  function renderReview(rv, handId, extra, cards, board) {
     const net = rv.net_bb;
+    reviewId = handId;
     $("#tab-review").innerHTML = `
       <div class="rv-head"><span class="hand">${rv.hand} <span class="muted">${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700">${sign(net)} bb</span></div>
+      <div class="rv-cards">${mini(cards)}${board && board.length ? `<span class="muted">Tisch</span>${mini(board)}` : ""}${handId ? '<button id="rv-save" class="mini">Merken</button>' : ""}</div>
       <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${rv.summary}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
       ${extra || ""}
       ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}
       `;
+    if (handId) $("#rv-save").onclick = () => toggleSave(handId);
+    updateSaveButtons();
   }
 
   // ------------------------------------------------------------ stats
@@ -430,7 +445,7 @@
     });
     const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>You</b>" : s.name} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">folded</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
     const extra = `<table class="t"><tr><th>Seat</th><th>Cards</th><th>Result</th><th>Net</th></tr>${seats}</table><div class="actlog">${log}</div><h3>Decisions</h3>`;
-    renderReview(h.review, id, extra);
+    renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board);
     showTab("review");
   }
 

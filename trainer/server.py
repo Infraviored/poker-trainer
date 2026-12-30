@@ -3,6 +3,7 @@
     python -m trainer.server [--port 8787] [--db hands.sqlite]
 """
 import argparse
+import copy
 import json
 import os
 import random
@@ -106,6 +107,7 @@ class App:
         return int(self.cfg["stack_bb"]) * 100
 
     def _deal(self):
+        self.undo_stack = []
         g = self.game
         buyin = self._buyin()
         self.notices = []
@@ -166,11 +168,28 @@ class App:
             kind = "call" if legal["call"] else "check"
         if kind == "raise":
             to = int(max(legal["min_raise_to"], min(legal["max_raise_to"], int(to or 0))))
+        self.undo_stack.append(self._snapshot())
+        g = self.game
         g.record_hero_choice(kind, to if kind == "raise" else None)
         self.last_coach = self._coach_now()  # before the bots move on
         g.act(0, kind, to)
         if g.over:
             self._finish()
+        return self.state()
+
+    def _snapshot(self):
+        # game and table memory in one deepcopy: the bots' references to the memory and the shared RNG stay linked
+        game, memory = copy.deepcopy((self.game, self.memory))
+        return game, memory, self.last_coach, self.session_hands, self.session_net
+
+    def undo(self):
+        """Back to the hero's previous decision in this hand: same cards, same bots, same dice.
+        A hand already finished stays stored; the replay is stored as another one."""
+        if not self.undo_stack:
+            raise ValueError("nothing to undo")
+        self.game, self.memory, self.last_coach, self.session_hands, self.session_net = self.undo_stack.pop()
+        self.rng = self.game.rng
+        self.notices = []
         return self.state()
 
     def _coach_now(self):
@@ -199,6 +218,7 @@ class App:
         st = g.state(reveal_all=self.cfg["reveal_all"])
         st["cfg"] = self.cfg
         st["coach"] = self.last_coach
+        st["can_undo"] = bool(self.undo_stack)
         st["styles"] = {k: {"label": v["label"], **STYLE_INFO[k]} for k, v in STYLES.items()}
         st["knobs"] = KNOBS
         st["style_defaults"] = {k: {kn["key"]: v[kn["key"]] for kn in KNOBS} for k, v in STYLES.items()}
@@ -269,6 +289,8 @@ def dispatch(app, method, url, body=None):
             with app.lock:
                 if path == "/api/act":
                     return 200, app.act(body.get("action"), body.get("to", 0))
+                if path == "/api/undo":
+                    return 200, app.undo()
                 if path == "/api/next":
                     return 200, app.next_hand()
                 if path == "/api/topup":
