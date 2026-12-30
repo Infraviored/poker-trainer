@@ -218,7 +218,7 @@ def analyze(rec, review):
         if villains:
             rng = random.Random(97 * i + sum(mine) * 53 + sum(board))
             if not mine_here and n:
-                est = coach.estimate_equity(mine, board, [coach._range_of(v, seen) for v in villains], rng, n=500)
+                est = coach.estimate_equity(mine, board, [coach._range_of(v, seen, seats[v].get("bot")) for v in villains], rng, n=500)
                 chances.append(["Gewinnchance (geschätzt, ohne Zug von dir)", percent(est)])
             real = round(equity(mine, [seats[v]["cards"] for v in villains], board, n=600, rng=rng) * 100)
         if n:

@@ -534,7 +534,7 @@
   document.querySelectorAll("#tabs button[data-tab]").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
   // ------------------------------------------------------------ instant verdict
-  const WORD = { ok: "Gut", note: "Okay", minor: "Geht besser", major: "Fehler" };
+  const WORD = { ok: "Gut", note: "Okay", minor: "Geht besser", major: "Fehler", close: "Knapp, beides in Ordnung" };
   const ACT = { fold: "Passen", check: "Checken", call: "Mitgehen", raise: "Erhöhen" };
   const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
   const STREET_SHORT = { ...STREET, preflop: "Vor Flop" };
@@ -548,7 +548,9 @@
     if (old) c = lastVerdict.c;
     if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
     box.className = old ? "old" : c.verdict;
-    const title = old ? `<span>Letzte Runde: ${WORD[c.verdict]}</span>` : `<b>${WORD[c.verdict]}</b><span>${c.act || ACT[c.chosen]} · ${STREET_SHORT[c.street]}</span>`;
+    // the box is narrow: its first line of text already says "Beides ist in Ordnung"
+    const word = c.verdict === "close" ? "Knapp" : WORD[c.verdict];
+    const title = old ? `<span>Letzte Runde: ${word}</span>` : `<b>${word}</b><span>${c.act || ACT[c.chosen]} · ${STREET_SHORT[c.street]}</span>`;
     box.innerHTML = `<div class="c-head"><div class="c-title">${title}</div>${!old && S.can_undo ? '<button id="c-undo" class="mini">↩ Nochmal</button>' : ""}<button id="c-more" class="mini">Warum?</button></div>
       ${old ? "" : `<div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}`}`;
     if ($("#c-undo")) $("#c-undo").onclick = undo;
@@ -601,7 +603,7 @@
     three_bet: ["Nachgesteigert %", "Jemand erhöht, du erhöhst noch einmal."],
     fold_to_3bet: ["Nach Nachsteigern gepasst %", "Deine Erhöhung wird überboten und du gibst auf."],
     ats: ["Blinds angegriffen %", "Alle haben gepasst, du erhöhst von hinten."],
-    cbet: ["Flop weitergesetzt %", "Du hast erhöht und setzt auf dem Flop nach."],
+    cbet: ["Flop weitergesetzt %", "Du hast am Anfang erhöht und setzt nach den ersten drei offenen Karten gleich wieder."],
     fold_to_cbet: ["Gegen Weitersetzen gepasst %", "Der Erhöher setzt nach und du gibst auf."],
     af: ["Angriffslust", "Wie oft du setzt oder erhöhst, je einmal Mitgehen."],
     wtsd: ["Bis zum Aufdecken %", "Wie oft du nach dem Flop bis zum Schluss bleibst."],
@@ -771,7 +773,7 @@
       ${guide}
       <h3>Was der Tisch über dich gemerkt hat</h3>
       <div class="read">${(S.read && S.read.labels ? S.read.labels : []).map(t => `<div>· ${esc(t)}</div>`).join("")}
-        ${S.read && S.read.hands >= 8 ? `<div class="muted" style="margin-top:4px">${S.read.hands} Hände beobachtet · gespielt ${Math.round(S.read.vpip * 100)} % · erhöht ${Math.round(S.read.pfr * 100)} % · nachgesteigert ${Math.round(S.read.three_bet * 100)} % · auf dem Flop gepasst ${Math.round(S.read.fold_cbet * 100)} % · bis zum Aufdecken ${Math.round(S.read.wtsd * 100)} %</div>` : ""}</div>
+        ${S.read && S.read.hands >= 8 ? `<div class="muted" style="margin-top:4px">${S.read.hands} Hände beobachtet · gespielt ${Math.round(S.read.vpip * 100)} % · erhöht ${Math.round(S.read.pfr * 100)} % · nachgesteigert ${Math.round(S.read.three_bet * 100)} % · nach drei offenen Karten gleich gepasst ${Math.round(S.read.fold_cbet * 100)} % · bis zum Aufdecken ${Math.round(S.read.wtsd * 100)} %</div>` : ""}</div>
       <p class="muted" style="font-size:12px">Die Gegner passen sich an: Wer oft passt, wird öfter geblufft, wer oft mitgeht, bekommt mehr Einsätze. An einem neuen Tisch beginnt das von vorn.</p>
       ${window.PT_STANDALONE && window.PT.snapshot ? `<h3>Meine Hände (nur Besitzer)</h3><div class="read" id="myhands">${myHandsHTML()}</div>` : ""}
       ${S.lan_urls && S.lan_urls.length ? `<h3>Am Handy spielen</h3><p class="muted" style="font-size:12px">Im selben WLAN ${S.lan_urls.map(u => `<b style="color:var(--text)">${esc(u)}</b>`).join(" oder ")} im Browser des Handys öffnen. Gleicher Tisch, gleiche Hände wie hier.</p>` : ""}

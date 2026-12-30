@@ -5,65 +5,34 @@ guessed from each opponent's actions, so the verdict can be shown mid-hand
 without giving anything away and does not depend on how the cards fell.
 """
 import random
+from bisect import bisect
+from itertools import accumulate
 
+from . import rangemodel
 from .bots import HAND_RANK, top_percent
 from .cards import category, eval7, hand_class, num, on_board, percent
-from .ranges import recommend
+from .ranges import at_edge, recommend
 
 CAT_DE = ["nur hohe Karte", "ein Paar", "zwei Paare", "Drilling", "Straße",
           "Flush", "Full House", "Vierling", "Straight Flush"]
 ACT_DE = {"fold": "Passen", "check": "Checken", "call": "Mitgehen", "raise": "Erhöhen"}
 
 
-def _range_of(seat, actions):
-    """(share of starting hands, bet after the flop, called after the flop)"""
+def _range_of(seat, actions, style=None):
+    """(share of starting hands before the flop, what the seat did on each street after it, its type)"""
     raises_before = 0
-    share, bet, called = 1.0, False, False
+    share = 1.0
     for a in actions:
         if a.get("forced"):
             continue
-        pre = a["street"] == "preflop"
-        if a["seat"] == seat:
-            if pre and a["type"] == "raise":
+        if a["street"] == "preflop":
+            if a["seat"] == seat and a["type"] == "raise":
                 share = 0.07 if raises_before else 0.18
-            elif pre and a["type"] == "call":
+            elif a["seat"] == seat and a["type"] == "call":
                 share = min(share, 0.25 if raises_before else 0.45)
-            elif a["type"] in ("bet", "raise"):
-                bet = True
-            elif a["type"] == "call":
-                called = True
-        if pre and a["type"] == "raise":
-            raises_before += 1
-    return share, bet, called
-
-
-def _connects(cards, board, base_cat=None):
-    """Did this hand hit the board: pair or better using a hole card, or a draw."""
-    full = list(cards) + board
-    if base_cat is None:
-        base_cat = category(eval7(board)) if len(board) == 5 else _board_cat(board)
-    if category(eval7(full)) > base_cat:
-        return True
-    if len(board) == 5:
-        return False
-    for s in range(4):
-        if sum(c & 3 == s for c in full) >= 4 and any(c & 3 == s for c in cards):
-            return True
-    ranks = {c >> 2 for c in full}
-    hole_ranks = {c >> 2 for c in cards}
-    board_ranks = {c >> 2 for c in board}
-    if 12 in ranks:
-        ranks.add(-1)
-    if 12 in hole_ranks:
-        hole_ranks.add(-1)
-    if 12 in board_ranks:
-        board_ranks.add(-1)
-    for lo in range(-1, 9):
-        win = set(range(lo, lo + 5))
-        got = len(ranks & win)
-        if got >= 4 and got > len(board_ranks & win) and (hole_ranks & win):
-            return True
-    return False
+            if a["type"] == "raise":
+                raises_before += 1
+    return share, rangemodel.history(seat, actions), style
 
 
 def _board_cat(board):
@@ -92,61 +61,35 @@ def _effective_pot(d, actions):
 
 
 def estimate_equity(hero, board, ranges_, rng, n=400):
-    """Hero's share of the pot against one guessed range per opponent."""
+    """Hero's share of the pot against one guessed range per opponent: the starting hands he would
+    play, each weighted by how well it fits what he did after the flop (rangemodel)."""
     known = set(hero) | set(board)
     rem = [c for c in range(52) if c not in known]
-    n_rem = len(rem)
-    base_cat = (category(eval7(board)) if len(board) == 5 else _board_cat(board)) if board else 0
+    every = [(rem[i], rem[j]) for i in range(len(rem)) for j in range(i + 1, len(rem))]
     pools = []
-    for share, bet, called in ranges_:
-        allowed = None if share >= 1 else top_percent(share * 100)
-        keep_miss = 0.25 if bet else 0.4 if called else 1.0
-        combos = None
-        if allowed is not None:
-            combos = [(rem[i], rem[j]) for i in range(n_rem) for j in range(i + 1, n_rem)
-                      if hand_class(rem[i], rem[j]) in allowed]
-        pools.append((combos, keep_miss))
+    for share, hist, style in ranges_:
+        combos = every
+        if share < 1:
+            allowed = top_percent(share * 100)
+            combos = [c for c in every if hand_class(*c) in allowed] or every
+        cum = list(accumulate(rangemodel.weights(combos, board, hist, style))) if hist else None
+        pools.append((combos, cum))
     need = 5 - len(board)
     hero_list = list(hero)
     total = 0.0
     for _ in range(n):
         used = set()
         hands = []
-        for combos, keep_miss in pools:
-            picked = fallback = None
-            if combos:
-                n_combos = len(combos)
-                for _try in range(40):
-                    a, b = combos[rng.randrange(n_combos)]
-                    if a in used or b in used:
-                        continue
-                    fallback = (a, b)
-                    if keep_miss < 1 and board and not _connects((a, b), board, base_cat) and rng.random() > keep_miss:
-                        continue
-                    picked = (a, b)
+        for combos, cum in pools:
+            for _try in range(40):
+                a, b = combos[bisect(cum, rng.random() * cum[-1])] if cum else combos[rng.randrange(len(combos))]
+                if a not in used and b not in used:
                     break
-            else:
-                for _try in range(40):
-                    a = b = -1
-                    while a == b or a in used or b in used:
-                        a = rem[rng.randrange(n_rem)]
-                        b = rem[rng.randrange(n_rem)]
-                    fallback = (a, b)
-                    if keep_miss < 1 and board and not _connects((a, b), board, base_cat) and rng.random() > keep_miss:
-                        continue
-                    picked = (a, b)
-                    break
-            if picked is None:
-                picked = fallback
-            if picked is None:
-                a = b = -1
-                while a == b or a in used or b in used:
-                    a = rem[rng.randrange(n_rem)]
-                    b = rem[rng.randrange(n_rem)]
-                picked = (a, b)
-            used.add(picked[0])
-            used.add(picked[1])
-            hands.append([picked[0], picked[1]])
+            else:  # every likely combo is taken by the others: any two free cards
+                a, b = rng.sample([c for c in rem if c not in used], 2)
+            used.add(a)
+            used.add(b)
+            hands.append([a, b])
         if need:
             avail = [c for c in rem if c not in used]
             full = board + rng.sample(avail, need)
@@ -290,7 +233,7 @@ def _suit_decides(hand, rec_act, spot):
     return f"Nur weil die Farben verschieden sind: gleichfarbig wäre {ACT_DE[other]} richtig."
 
 
-def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None, hero_pos=None, opener_pos=None):
+def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None, hero_pos=None, opener_pos=None, styles=None):
     rank = HAND_RANK.get(hand, 168) + 1
     before = actions[:d["n_action"]] if actions is not None else []
     facts = [("Hand-Rang", f"{rank} von 169"),
@@ -306,15 +249,15 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
     n_opp = len(d.get("villains") or ())
     spot = (hero_pos, sit, opener_pos, n_limp) if hero_pos else None
     reason = _suit_decides(hand, rec_act, spot) or _why_move(rec_act, sit, d["to_call"], hand, before)
-    close = rec_act in ("raise", "call") and rank > 12
-    big = "minor" if close else "major"
+    edge = spot is not None and at_edge(hand, *spot)
+    big = "minor" if rank > 12 else "major"
 
     # one opponent left who raised: hand rank alone says nothing about the price, so compare the two chances
     eq = None
     if price and n_opp == 1:
         seat = d["villains"][0]["seat"]
         if any(a["seat"] == seat and a["type"] == "raise" and not a.get("forced") for a in before):
-            eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, before)], random.Random(rank), n=3000)
+            eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, before, (styles or {}).get(seat))], random.Random(rank), n=3000)
             # a number is only shown when it points the same way as the verdict (or the text weighs both)
             close_call = rec_act == "fold" and chosen == "call" and rank <= 85 and eq >= need
             if close_call:
@@ -325,12 +268,27 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
             facts.append(("Deine Gewinnchance (geschätzt)", percent(eq)))
 
     explain = [reason]
-    if close and (n_opp >= 5 or chosen == "fold"):
+    if edge and chosen == rec_act == "raise" and n_opp >= 5:
         explain.append("Knapp: Passen kostet fast nichts.")
 
     def r(v, why, best=None, tag=None):
         return {**_res(v, why, best, tag, facts, explain, _hand_tags(hand)), "act": act_label(d, chosen),
                 "chart": ACT_DE[rec_act], "chance": None if eq is None else percent(eq)}
+
+    def both_fine(move, numbers=""):
+        out = r("close", f"Beides ist in Ordnung: {move} oder Passen. " + (numbers or "Die Hand liegt genau an der Grenze."))
+        return {**out, "explain": []}
+
+    # edge of the chart: the other answer is fine too (not a limp, an outsized raise or a call far too dear)
+    if edge and chosen != rec_act:
+        if chosen == "fold" and rec_act in ("raise", "call"):
+            return both_fine(ACT_DE[rec_act])
+        usual = (d.get("to") or 0) <= 5 * max(bb, d.get("current_bet") or 0)
+        if rec_act == "fold" and chosen == "raise" and usual:
+            return both_fine("Erhöhen")
+        if (rec_act == "fold" and chosen == "call" and sit not in ("rfi", "limped") and d["to_call"] <= 12 * bb
+                and (eq is None or eq >= need - 0.05)):
+            return both_fine("Mitgehen")
 
     if chosen == rec_act or (chosen == "check" and rec_act == "fold"):
         if chosen == "raise" and d.get("to"):
@@ -352,15 +310,12 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
         if chosen == "fold":
             return r("ok", "Weglegen war in Ordnung.")
         if chosen == "call" and eq is not None and rank <= 85 and eq >= need:
-            both = f"Deine Gewinnchance: etwa {percent(eq)}, nötig: {percent(need)}."
-            if eq >= need + 0.07:
-                return r("note", "Knapp, aber vertretbar. " + both)
-            return r("minor", "Sehr knapp. " + both + " Weglegen ist etwas besser.", "Passen", "too loose")
+            return both_fine("Mitgehen", f"Deine Gewinnchance: etwa {percent(eq)}, nötig: {percent(need)}.")
         return r("major", "Für diese Lage ist die Hand nicht stark genug. Damit verlierst du auf Dauer Chips.",
                  "Passen", "too loose")
     if rec_act == "raise":
         if chosen == "fold":
-            why = ("Die Hand ist gut genug zum Erhöhen. Weglegen ist etwas zu vorsichtig." if close
+            why = ("Die Hand ist gut genug zum Erhöhen. Weglegen ist etwas zu vorsichtig." if big == "minor"
                    else "Diese Hand ist sehr stark. Weglegen verschenkt Geld.")
             return r(big, why, "Erhöhen", "too tight")
         if chosen == "call" and sit in ("rfi", "limped"):
@@ -375,13 +330,13 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
     return r("minor", "Ohne gute Hand lieber gratis weiterschauen.", "Checken")
 
 
-def postflop(hero, d, chosen, actions, bb):
+def postflop(hero, d, chosen, actions, bb, styles=None):
     vill = d["villains"]
     n = len(vill)
     board = d["board"]
     rng = random.Random(1000 * d["n_action"] + sum(hero) * 53 + sum(board))
     seen = actions[:d["n_action"]]
-    eq = estimate_equity(hero, board, [_range_of(v["seat"], seen) for v in vill], rng)
+    eq = estimate_equity(hero, board, [_range_of(v["seat"], seen, (styles or {}).get(v["seat"])) for v in vill], rng)
     pot, tc, river = d["pot"], d["to_call"], d["street"] == "river"
     strong = 0.65 if n == 1 else 0.5 if n == 2 else 0.42
     made = category(eval7(list(hero) + board))
@@ -426,13 +381,16 @@ def postflop(hero, d, chosen, actions, bb):
         facts.append(("Nötig zum Mitgehen", percent(need)))
         facts.append(("Mitgehen bringt im Schnitt", ("+" if ev > 0 else "") + num(ev / bb) + " bb"))
         chance = f"Deine Gewinnchance: etwa {percent(eq)}, nötig: {percent(need)}."
+        # late bets and shoves: a few points of margin are within what the estimate can be off
+        thin = 0.10 if river or tc >= d["stack"] or any(v.get("stack") == 0 for v in vill) else 0.0
+        both_fine = f"Beides ist in Ordnung: Mitgehen oder Passen. {chance}"
         if chosen == "fold":
             if eq > max(0.75, strong) and d.get("legal", {}).get("raise", True):
                 return r("major", f"Du lagst klar vorne ({percent(eq)}). Erhöhen wäre richtig gewesen.", "Erhöhen", "bad fold")
             if eq > need + 0.10:
                 return r("major" if eq > 0.45 else "minor", chance + " Mitgehen hätte sich gelohnt.", "Mitgehen", "bad fold")
             if eq > need:
-                return r("note", "Knapp. " + chance + " Weglegen ist vertretbar.")
+                return r("close", both_fine)
             return r("ok", "Zu teuer für deine Chancen. Gut weggelegt.")
         if chosen == "call":
             if eq < need * 0.8 or eq < need - 0.05:
@@ -441,8 +399,8 @@ def postflop(hero, d, chosen, actions, bb):
             can_raise = d.get("legal", {}).get("raise", True)
             if eq > max(0.75, strong) and not river and can_raise:
                 return r("minor", "Du liegst klar vorne. Erhöhen bringt mehr.", "Erhöhen", "passive")
-            if eq < need:
-                return r("note", chance + " Etwas zu wenig, aber nur knapp.")
+            if eq < need + thin:
+                return r("close", both_fine)
             return r("ok", chance + " Mitgehen lohnt sich.")
         other = "Mitgehen" if eq >= need else "Passen"
         facts.append(("Dein Einsatz", f"{num(cost / bb)} bb in {num(pot / bb)} bb"))

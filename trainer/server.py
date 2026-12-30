@@ -236,15 +236,16 @@ class App:
         d = g.hero_decisions[-1]
         hero = g.seats[0]
         seen = list(g.actions[: d["n_action"]])
+        styles = {s.idx: s.bot.style for s in g.seats if s.bot}
         if d["street"] == "preflop":
             hand = hand_class(*hero.cards)
             sit, opener_pos, n_limp = ranges.classify_preflop(seen, hero.idx, lambda i: g.seats[i].position)
             rec_act, _ = ranges.recommend(hand, hero.position, sit, opener_pos, n_limp)
             simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen,
                                    positions={s.idx: s.position for s in g.seats},
-                                   hero_pos=hero.position, opener_pos=opener_pos)
+                                   hero_pos=hero.position, opener_pos=opener_pos, styles=styles)
         else:
-            simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb)
+            simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb, styles)
         # the situation as it was at this moment: what "copy for an AI" hands on
         done = [{"is_hero": s.is_hero, "position": s.position, "name": s.name, "idx": s.idx} for s in g.seats]
         return {**simple, "chosen": d["chosen"], "street": d["street"],

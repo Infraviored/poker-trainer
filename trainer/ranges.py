@@ -185,6 +185,43 @@ def situation_ranges(hero_pos, situation, opener_pos=None, n_limpers=0):
     return VS_4BET["5bet"], VS_4BET["call"], "fold", "vs 4bet+"
 
 
+# ------------------------------------------------------------- edge of a chart
+# Hands nobody should fold. Whatever else a chart plays is at its edge: folding it is fine too.
+CORE_EARLY = parse_range("99+, ATs+, KQs, AQo+")
+CORE_VS_RAISE = parse_range("99+, AQs+, AKo")
+CORE_VS_3BET = parse_range("QQ+, AKs, AKo")
+NEXT_LOOSER = {"UTG": "UTG+1", "UTG+1": "MP", "MP": "HJ"}  # early charts differ by a few hands each
+
+
+def at_edge(hand, hero_pos, situation, opener_pos=None, n_limpers=0):
+    """True where the chart's answer is not the only reasonable one.
+
+    Played by the chart: at the edge unless it is in the core of that spot. In the three early
+    positions and against a raise the core is a fixed list of strong hands; from HJ on it is
+    what a position two steps earlier already opens.
+    Folded by the chart: at the edge if the same hand with the next better second card is played
+    (A4s next to A5s), or, when opening early, if the next position opens it.
+    """
+    r, c, default, _ = situation_ranges(hero_pos, situation, opener_pos, n_limpers)
+    if default != "fold":
+        return False
+    opening = situation in ("rfi", "limped")
+    if hand in r or hand in c:
+        if not opening:
+            return hand not in (CORE_VS_RAISE if situation == "vs_open" else CORE_VS_3BET)
+        if hero_pos in ("HJ", "CO", "BTN", "SB"):
+            return hand not in RFI[TIGHTER[TIGHTER[hero_pos]]]
+        return hand not in CORE_EARLY
+    if opening:
+        looser = hero_pos if situation == "limped" else NEXT_LOOSER.get(hero_pos)
+        if looser and hand in RFI[looser]:
+            return True
+    if len(hand) == 3 and _ri(hand[1]) + 1 < _ri(hand[0]):
+        better = hand[0] + RANKS[_ri(hand[1]) + 1] + hand[2]
+        return better in r or better in c
+    return False
+
+
 def recommend(hand, hero_pos, situation, opener_pos=None, n_limpers=0):
     """Return (recommended_action, label), action in raise|call|fold|check."""
     r, c, default, label = situation_ranges(hero_pos, situation, opener_pos, n_limpers)

@@ -3,21 +3,21 @@ import hashlib
 import random
 from collections import Counter, defaultdict
 from math import comb
-from . import coach as live, ranges
+from . import coach as live, rangemodel, ranges
 from .bots import HAND_RANK
 from .walk import result_reason
 from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, num, pretty
 
 _rng = random.Random(12345)
-def _stamp(*modules):
+def _stamp(*files):
     h = hashlib.sha256()
-    for m in modules:
-        with open(m.__file__, "rb") as f:
+    for name in files:
+        with open(name, "rb") as f:
             h.update(f.read())
     return h.hexdigest()[:10]
 
 
-RULES = _stamp(live, ranges)  # stored verdicts carrying another stamp were graded by other rules
+RULES = _stamp(live.__file__, ranges.__file__, rangemodel.__file__, rangemodel.TABLE_FILE)  # stored verdicts carrying another stamp were graded by other rules
 _PF_EQ = {}  # 169-class -> preflop equity vs one random hand (cached)
 
 
@@ -52,13 +52,14 @@ def _preflop_situation(rec, d, hero):
 def _grade(rec, d, hero, hand):
     """The verdict on one decision, and before the flop the spot it was judged in."""
     bb, chosen = rec["bb"], d["chosen"]
+    styles = {s["idx"]: s.get("bot") for s in rec["seats"]}
     if d["street"] != "preflop":
-        return live.postflop(hero["cards"], d, chosen, rec["actions"], bb), None
+        return live.postflop(hero["cards"], d, chosen, rec["actions"], bb, styles), None
     sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
     rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
     simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
                           positions={s["idx"]: s["position"] for s in rec["seats"]},
-                          hero_pos=hero["position"], opener_pos=opener_pos)
+                          hero_pos=hero["position"], opener_pos=opener_pos, styles=styles)
     return simple, (sit, opener_pos, n_limp, rec_act, label)
 
 
@@ -464,7 +465,7 @@ def coach(s, T=None):
         vs.append(f"Du spielst nur {v:.0f} % der Hände: Die Gegner klauen deine Blinds und passen, wenn du erhöhst (du hast dann ja immer etwas).")
         fix.append("Erhöhe in den letzten Positionen (CO, BTN, SB) mit mehr Händen und verteidige den Big Blind gegen kleine Erhöhungen.")
     if v is not None and p is not None and v - p > T["gap"]:
-        vs.append(f"Du gehst oft nur mit ({v - p:.0f} Punkte Abstand zwischen gespielt und erhöht). Gegner erhöhen dann, setzen auf dem Flop nach und holen sich den Pot.")
+        vs.append(f"Du gehst oft nur mit ({v - p:.0f} Punkte Abstand zwischen gespielt und erhöht). Gegner erhöhen dann, setzen nach den ersten drei offenen Karten gleich wieder und holen sich den Pot.")
         fix.append(f"Erhöhen oder passen, nicht nur mitgehen ({tags.get('limp', 0)} Mal passiert). Wenn die Hand das Spielen wert ist, ist sie auch eine Erhöhung wert.")
     if tb is not None and s["three_bet_opp"] >= 15:
         if tb > band("three_bet")[1]:
@@ -561,10 +562,10 @@ def find_leaks(s, T=None):
         "Du gibst nach Nachsteigern zu oft auf.")
     chk("ats", s["ats_opp"], 15, "Blinds angegriffen", "Du greifst die Blinds in den letzten Positionen zu selten an.",
         "Du greifst die Blinds zu oft an.")
-    chk("cbet", s["cbet_opp"], 15, "Flop weitergesetzt", "Du setzt nach deiner Erhöhung auf dem Flop zu selten weiter.",
-        "Du setzt fast immer weiter: checke manche Flops.")
-    chk("fold_to_cbet", s["fcb_opp"], 15, "Auf dem Flop gepasst", "Du gehst auf dem Flop zu oft mit.",
-        "Du passt auf dem Flop zu oft: geh mit Paaren und halben Blättern mit.")
+    chk("cbet", s["cbet_opp"], 15, "Flop weitergesetzt", "Du hast am Anfang erhöht und setzt nach den ersten drei offenen Karten zu selten wieder.",
+        "Du setzt fast immer wieder: checke nach den ersten drei Karten auch mal.")
+    chk("fold_to_cbet", s["fcb_opp"], 15, "Auf dem Flop gepasst", "Bei den ersten drei offenen Karten gehst du zu oft mit.",
+        "Bei den ersten drei offenen Karten passt du zu oft: geh mit Paaren und halben Blättern mit.")
     chk("af", s["saw_flop"], 20, "Aggressivität", "Nach dem Flop zu brav: viel öfter mitgehen als setzen oder erhöhen.",
         "Nach dem Flop zu aggressiv.")
     chk("wtsd", s["saw_flop"], 20, "Bis zum Aufdecken", "Du gibst nach dem Flop zu oft auf.",

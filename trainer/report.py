@@ -7,7 +7,7 @@ from .cards import describe, hand_class, num, pretty
 from .walk import real_winners
 
 LIMIT = 25000
-WORD = {"ok": "Gut", "note": "Okay", "minor": "Geht besser", "major": "Fehler"}
+WORD = {"ok": "Gut", "note": "Okay", "minor": "Geht besser", "major": "Fehler", "close": "Knapp, beides in Ordnung"}
 STREET = {"preflop": "Vor Flop", "flop": "Flop", "turn": "Turn", "river": "River"}
 ENDINGS = ("vor dem Flop gepasst", "nach dem Flop gepasst", "ohne Aufdecken bis zum Ende", "bis zum Aufdecken")
 STATS = [("vpip", "Hände gespielt %", None), ("pfr", "vor dem Flop erhöht %", None),
@@ -22,7 +22,7 @@ QUESTION = (
     "Finde meine häufigsten und meine teuersten Fehler, auch solche, die der Trainer nicht erkennt. "
     "Gib mir genau 3 konkrete Regeln, die ich am Tisch anwenden kann. Antworte in einfachem Deutsch und erkläre Fachwörter. "
     "Die Bewertungen sind Faustregeln (Starthand-Tabelle vor dem Flop, geschätzte Gewinnchance danach), keine exakte Lösung: Prüfe sie kritisch. "
-    "Aus Simulationen bekannt: Auf dem River und bei All-in schätzt der Trainer meine Gewinnchance oft zu hoch und nennt Mitgehen dann 'Gut'. "
+    "'Knapp, beides in Ordnung' ist kein Fehler. Die Gewinnchance ist aus dem Spielverhalten der Computergegner geschätzt und gilt nicht für echte Menschen. "
     "Und ein paar hundert Hände schwanken stark: Ein Minus allein beweist noch keinen Fehler.")
 
 
@@ -78,7 +78,7 @@ def _grade_of(rv):
         return "ohne eigenen Zug"
     if seen & {"major", "minor"}:
         return "mit mindestens einem Fehler oder 'Geht besser'"
-    return "nur 'Gut'" if seen == {"ok"} else "'Gut' und 'Okay', kein Fehler"
+    return "nur 'Gut'" if seen == {"ok"} else "auch 'Okay' oder 'Knapp', kein Fehler"
 
 
 def _line(label, nets):
