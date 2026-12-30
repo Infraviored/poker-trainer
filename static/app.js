@@ -264,14 +264,29 @@
       if (confirm(`Gemerkte Hände (${saved.length}) aus der Liste löschen?`)) { saved = []; storeSaved(); }
       copied = false; updateSaveButtons(); return;
     }
-    const text = JSON.stringify({ frage: "Erkläre mir diese Texas-Hold'em-Hände in einfachen Worten: Was war gut, was schlecht, was wäre besser gewesen? Alle Beträge in Big Blinds. Die Gegnerkarten habe ich erst nach der Hand gesehen.", haende: saved }, null, 1);
+    if (!await toClipboard(JSON.stringify({ frage: "Erkläre mir diese Texas-Hold'em-Hände in einfachen Worten: Was war gut, was schlecht, was wäre besser gewesen? Alle Beträge in Big Blinds. Die Gegnerkarten habe ich erst nach der Hand gesehen.", haende: saved }, null, 1))) return;
+    copied = true; updateSaveButtons();
+  }
+  async function toClipboard(text) {
     try { await navigator.clipboard.writeText(text); }
     catch (e) {
       const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
       const ok = document.execCommand("copy"); t.remove();
-      if (!ok) { alert("Kopieren hat der Browser nicht erlaubt."); return; }
+      if (!ok) { alert("Kopieren hat der Browser nicht erlaubt."); return false; }
     }
-    copied = true; updateSaveButtons();
+    return true;
+  }
+  // the verdict on screen with its situation; mid-hand the opponents' cards stay out (the page does not have them)
+  async function copyVerdict(c, btn) {
+    const show = (cards) => (cards || []).map(x => (x[0] === "T" ? "10" : x[0]) + (SUIT[x[1]] || x[1]));
+    const data = {
+      frage: "Erkläre mir in einfachen Worten, warum diese Bewertung meines Pokerzugs (Texas Hold'em) richtig oder falsch ist und was ich daraus lernen soll. Alle Beträge in Big Blinds.",
+      meine_karten: show(S.seats[0].cards), meine_position: S.seats[0].position, tisch_jetzt: show(S.board), pot_jetzt: fmt(bb(S.pot), 1),
+      bewertet: { phase: STREET[c.street], meine_aktion: ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, zahlen: Object.fromEntries(c.facts || []) },
+      verlauf: [...$("#log").children].map(l => l.textContent),
+    };
+    if (S.over && S.hand_id) data.ganze_hand = handForAI(S.hand_id, await api("/api/hand/" + S.hand_id));
+    if (await toClipboard(JSON.stringify(data, null, 1))) btn.textContent = "Kopiert ✓";
   }
   $("#btn-save").onclick = () => { if (S && S.over) toggleSave(S.hand_id); }; $("#btn-copy").onclick = copySaved;
 
@@ -355,8 +370,9 @@
     if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
     box.className = c.verdict;
     box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span>${S && S.can_undo ? '<button id="c-undo" class="mini">↩ Zurück</button>' : ""}<button id="c-more" class="mini">${coachOpen ? "Weniger" : "Warum?"}</button></div>
-      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? explainHTML(c.explain) + factsHTML(c.facts) : ""}`;
+      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? '<button id="c-copy" class="mini">Für KI kopieren</button>' + explainHTML(c.explain) + factsHTML(c.facts) : ""}`;
     if ($("#c-undo")) $("#c-undo").onclick = undo;
+    if ($("#c-copy")) $("#c-copy").onclick = (e) => copyVerdict(c, e.currentTarget);
     $("#c-more").onclick = () => { coachOpen = !coachOpen; renderCoach(c); };
   }
 

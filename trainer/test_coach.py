@@ -60,7 +60,7 @@ assert out_jam["verdict"] == "ok", out_jam
 
 early = preflop("66", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0,
                        "villains": [{}] * 7}, "fold", "raise", "rfi", 0, 100)
-assert early["verdict"] == "minor" and "Sechsen" in early["explain"][0], early
+assert early["verdict"] == "minor" and "Sechsen" in " ".join(early["explain"]), early
 assert preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0},
                "fold", "raise", "rfi", 0, 100)["verdict"] == "major"
 

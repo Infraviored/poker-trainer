@@ -213,6 +213,30 @@ def _explain_price(cost, pot, bb):
             f"Das lohnt sich nur, wenn du öfter als {need:.0%} gewinnst.")
 
 
+def _why_move(rec_act, sit, to_call):
+    """The reason for the recommended move, in one paragraph."""
+    if rec_act == "raise":
+        if sit == "rfi":
+            return ("Warum erhöhen? Legen alle weg, gehören dir sofort die Blinds. Wer mitgeht, "
+                    "ist meist allein oder zu zweit, und du gibst den Ton an.")
+        if sit == "limped":
+            other = "mitgehst" if to_call else "checkst"
+            return ("Warum erhöhen? Die anderen sind nur billig mitgegangen und haben deshalb meist "
+                    "Schwächeres als du. Erhöhst du, zahlen schlechtere Hände mehr ein oder geben auf, "
+                    f"und du hast weniger Gegner. Wenn du nur {other}, sehen alle die nächsten Karten "
+                    "billig und können dich überholen.")
+        return ("Warum noch einmal erhöhen? Deine Hand gehört zu den stärksten. Meist hast du gerade "
+                "die beste, dann soll jetzt mehr Geld in den Pot.")
+    if rec_act == "call":
+        return ("Warum nur mitgehen? Die Hand ist gut genug, um die nächsten Karten zu sehen, "
+                "aber nicht stark genug, um mehr Geld zu riskieren.")
+    if rec_act == "check":
+        return ("Warum nur checken? Weiterschauen kostet nichts, und zum Erhöhen ist die Hand zu "
+                "schwach: Wer dann mitgeht, hat meist Besseres.")
+    return ("Warum weglegen? Mit dieser Hand triffst du zu selten so gut, dass du deinen Einsatz "
+            "mit Gewinn zurückbekommst.")
+
+
 def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
     rank = HAND_RANK.get(hand, 168) + 1
     pct = max(1, round(100 * rank / 169))
@@ -225,11 +249,8 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         facts.append(("Nötige Gewinnchance", f"{need:.0%}"))
 
     n_opp = len(d.get("villains") or ())
-    explain = _explain_hand(hand)
+    explain = [_why_move(rec_act, sit, d["to_call"])] + _explain_hand(hand)
     explain.append(f"Von 169 möglichen Starthänden sind {rank - 1} stärker als deine.")
-    if sit == "rfi" and rec_act == "raise":
-        explain.append("Erhöhen statt nur mitgehen: Legen alle weg, gehören dir sofort die Blinds. "
-                       "Wer doch mitgeht, sind weniger Gegner.")
     close = rec_act in ("raise", "call") and rank > 12
     if close and n_opp >= 5:
         explain.append(f"Es ist aber knapp: Noch {n_opp} Gegner können etwas Besseres haben. "
@@ -318,7 +339,14 @@ def postflop(hero, d, chosen, actions, bb):
                    f"die zu ihrem bisherigen Verhalten passen, und der Rest ausgeteilt. Du gewinnst dabei etwa {eq:.0%}.")
 
     def r(v, why, best=None, tag=None):
-        return _res(v, why, best, tag, facts, explain)
+        reason = {"Raise": "Warum erhöhen? Du liegst vorne: Schlechtere Hände zahlen noch, und wer auf eine "
+                           "Straße oder einen Flush wartet, muss für die nächste Karte bezahlen.",
+                  "halben bis ganzen Pot setzen": "Warum setzen? Checkst du, zahlt niemand etwas, und die Gegner "
+                                                  "sehen die nächste Karte umsonst.",
+                  "Call": "Warum mitgehen? Du gewinnst öfter, als der Preis verlangt. Auf Dauer bleibt Geld übrig.",
+                  "Fold": "Warum weglegen? Du gewinnst seltener, als der Preis verlangt. Auf Dauer verlierst du Geld.",
+                  "Check": "Warum checken? Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz."}.get(best)
+        return _res(v, why, best, tag, facts, ([reason] if reason else []) + explain)
 
     if tc > 0:
         pot_eff = _effective_pot(d, seen)
