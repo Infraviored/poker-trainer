@@ -359,12 +359,21 @@ class Game:
         self.pots = pots
         self._end()
 
+    def _runout(self):
+        """The board cards that would still have come had the hand gone on (same burns, deck untouched)."""
+        deck, rest = list(self.deck), []
+        for street in range(self.street, 3):
+            deck.pop()
+            rest.extend(deck.pop() for _ in range(3 if street == 0 else 1))
+        return rest
+
     def _end(self):
         self.over = True
         self.to_act = None
         rec = self.record
         rec.update({
             "board": list(self.board),
+            "runout": self._runout(),
             "showdown": self.showdown,
             "winners": self.winners,
             "actions": self.actions,
@@ -388,6 +397,7 @@ class Game:
             "over": self.over,
             "street": STREETS[self.street] if not self.over or self.record else "preflop",
             "board": [card_str(c) for c in self.board],
+            "runout": [card_str(c) for c in self._runout()] if self.over and reveal_all else [],
             "pot": self.pot_total(),
             "current_bet": self.current_bet,
             "button": self.button,

@@ -234,6 +234,8 @@ svg.chart{width:100%;height:120px;background:#11141b;border:1px solid var(--line
 .c-exp{margin:8px 0 0;font-size:14px;line-height:1.45}
 #actions .act.side{flex:0 1 auto;min-width:0;padding-inline:14px}
 #actions .act.side.hidden{display:none}
+#board .card.rest{opacity:.45;outline:2px dashed #ffe9a8;outline-offset:-2px}
+.rv-cards .rest{opacity:.45}
 #btn-copy{flex:none;width:100%;margin-top:14px}
 .rv-cards{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .rv-cards .mc{width:36px;height:48px;line-height:48px;font-size:18px}

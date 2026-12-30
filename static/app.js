@@ -52,8 +52,10 @@
     // board + pot
     const board = $("#board"); board.innerHTML = "";
     st.board.forEach(c => board.appendChild(cardEl(c)));
-    for (let i = st.board.length; i < 5; i++) { const ph = document.createElement("div"); ph.className = "card"; ph.style.opacity = ".08"; board.appendChild(ph); }
-    $("#pot").textContent = `Pot ${fmt(bb(st.pot), 1)} bb`;
+    const runout = st.runout || [];
+    runout.forEach(c => { const el = cardEl(c); el.classList.add("rest"); board.appendChild(el); });
+    for (let i = st.board.length + runout.length; i < 5; i++) { const ph = document.createElement("div"); ph.className = "card"; ph.style.opacity = ".08"; board.appendChild(ph); }
+    $("#pot").textContent = `Pot ${fmt(bb(st.pot), 1)} bb${runout.length ? " · blass: wäre noch gekommen" : ""}`;
 
     // seats
     const n = st.seats.length;
@@ -125,7 +127,7 @@
 
     // log
     renderLog(st);
-    if (over && st.review) { renderReview(st.review, st.hand_id, "", st.seats[0].cards, st.board); statsDirty = true; if ($("#tab-stats").classList.contains("on")) loadStats(); if ($("#tab-history").classList.contains("on")) loadHistory(); }
+    if (over && st.review) { renderReview(st.review, st.hand_id, "", st.seats[0].cards, st.board, st.runout); statsDirty = true; if ($("#tab-stats").classList.contains("on")) loadStats(); if ($("#tab-history").classList.contains("on")) loadHistory(); }
     if (over && $("#autodeal").checked) {
       clearTimeout(autoTimer);
       autoTimer = setTimeout(next, parseInt($("#delay").value || "0", 10));
@@ -244,6 +246,7 @@
       meine_position: hero.position,
       meine_karten: show(hero.cards),
       tischkarten: show(raw.board),
+      nicht_mehr_ausgeteilt: raw.runout && raw.runout.length ? show(raw.runout) : undefined,
       spieler: raw.seats.map(s => ({ name: s.is_hero ? "Ich" : s.name, position: s.position, karten: show(s.cards), blatt: s.hand_name || undefined, gefoldet: s.folded, ergebnis_bb: chips(s.net) })),
       verlauf: actions,
       bewertung_des_trainers: (h.review.decisions || []).map(d => ({ phase: d.street, meine_aktion: d.chosen, urteil: WORD[d.verdict], warum: d.simple ? d.simple.why : d.text, besser: (d.simple && d.simple.best) || undefined, zahlen: d.simple ? Object.fromEntries(d.simple.facts) : undefined })),
@@ -368,12 +371,12 @@
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
       <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
   }
-  function renderReview(rv, handId, extra, cards, board) {
+  function renderReview(rv, handId, extra, cards, board, rest) {
     const net = rv.net_bb;
     reviewId = handId;
     $("#tab-review").innerHTML = `
       <div class="rv-head"><span class="hand">${rv.hand} <span class="muted">${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700">${sign(net)} bb</span></div>
-      <div class="rv-cards">${mini(cards)}${board && board.length ? `<span class="muted">Tisch</span>${mini(board)}` : ""}${handId ? '<button id="rv-save" class="mini">Merken</button>' : ""}</div>
+      <div class="rv-cards">${mini(cards)}${(board && board.length) || (rest && rest.length) ? `<span class="muted">Tisch</span>${mini(board)}${rest && rest.length ? `<span class="rest">${mini(rest)}</span>` : ""}` : ""}${handId ? '<button id="rv-save" class="mini">Merken</button>' : ""}</div>
       <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${rv.summary}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
       ${extra || ""}
       ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}
@@ -445,7 +448,7 @@
     });
     const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>You</b>" : s.name} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">folded</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
     const extra = `<table class="t"><tr><th>Seat</th><th>Cards</th><th>Result</th><th>Net</th></tr>${seats}</table><div class="actlog">${log}</div><h3>Decisions</h3>`;
-    renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board);
+    renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board, cardsFromInts(raw.runout || []));
     showTab("review");
   }
 
