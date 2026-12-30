@@ -65,7 +65,8 @@ def review_hand(rec):
             sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
             rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
             out.update({"situation": sit, "recommended": rec_act, "chart": label})
-            simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"])
+            simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
+                                  positions={s["idx"]: s["position"] for s in rec["seats"]})
             out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb)
         else:
             vill = [v["cards"] for v in d["villains"]]

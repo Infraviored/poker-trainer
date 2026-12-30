@@ -219,7 +219,48 @@ def _explain_price(cost, pot, bb):
             f"Das lohnt sich nur, wenn du öfter als {percent(need)} gewinnst.")
 
 
-def _why_move(rec_act, sit, to_call, hand):
+CARD_DE = dict(zip("23456789TJQKA", ["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun", "Zehn",
+                                    "Bube", "Dame", "König", "Ass"]))
+
+
+def _ahead_of(hand, share):
+    """The hands a raiser with the top `share` of hands can have that beat this one badly, in words."""
+    ranks = "23456789TJQKA"
+    hi, lo = ranks.index(hand[0]), ranks.index(hand[1])
+    if hi == lo:
+        return ["höhere Paare"] if hi < 12 else []
+    likely = {h[:2] for h in top_percent(share * 100)}
+    out = [f"Paare ab {RANK_DE[hand[1]]}" if lo >= ranks.index("9") else "hohe Paare"]
+    for card_, other in ((hi, lo), (lo, hi)):  # same card, better second card
+        for better in range(12, other, -1):
+            a, b = max(card_, better), min(card_, better)
+            if a != b and ranks[a] + ranks[b] in likely:
+                out.append(f"{CARD_DE[ranks[a]]}-{CARD_DE[ranks[b]]}")
+    return out[:5]
+
+
+def _raised_lead(hand, actions, positions):
+    """Who raised from where, and which of their hands are ahead."""
+    raises = [a for a in actions if a["street"] == "preflop" and a["type"] == "raise" and not a.get("forced")]
+    if not raises:
+        return "nach dieser Erhöhung haben die Gegner oft Besseres."
+    last = raises[-1]
+    pos = positions.get(last["seat"])
+    where = {"UTG": "aus früher Position", "UTG+1": "aus früher Position", "MP": "aus mittlerer Position",
+             "LJ": "aus mittlerer Position", "HJ": "aus mittlerer Position", "CO": "aus später Position",
+             "BTN": "aus später Position", "SB": "aus den Blinds", "BB": "aus den Blinds"}.get(pos)
+    who = last.get("name") or "ein Gegner"
+    place = f" {where} ({pos})" if where else ""
+    again = " noch einmal" if len(raises) > 1 else ""
+    ahead = _ahead_of(hand, 0.07 if len(raises) > 1 else 0.18)
+    text = f"{who} hat{place}{again} erhöht."
+    if ahead:
+        listed = ahead[0] if len(ahead) == 1 else ", ".join(ahead[:-1]) + " und " + ahead[-1]
+        text += f" Dabei sind oft Hände, gegen die du hinten liegst: {listed}."
+    return text
+
+
+def _why_move(rec_act, sit, to_call, hand, actions=(), positions=None):
     """The reason for the recommended move, in one paragraph, true for the rank of this hand."""
     rank = HAND_RANK.get(hand, 168) + 1
     top = rank <= TOP_RANK
@@ -258,9 +299,10 @@ def _why_move(rec_act, sit, to_call, hand):
         return ("Warum nur checken? Weiterschauen kostet nichts, und die Hand ist nicht stark genug, "
                 "um freiwillig mehr Geld hineinzulegen.")
     if rank <= 40:
-        lead = ("nach so viel Erhöhen haben die Gegner meist noch Besseres." if sit.startswith("vs_") else
-                "aus dieser Position können nach dir noch viele etwas Besseres haben.")
-        return f"Warum weglegen? Die Hand sieht gut aus (Platz {rank} von 169), aber {lead}"
+        seen = f"Warum weglegen? Die Hand sieht gut aus (Platz {rank} von 169), aber "
+        if sit.startswith("vs_"):
+            return seen + _raised_lead(hand, actions, positions or {})
+        return seen + "aus dieser Position können nach dir noch viele etwas Besseres haben."
     return ("Warum weglegen? Mit dieser Hand triffst du zu selten so gut, dass du deinen Einsatz "
             "mit Gewinn zurückbekommst.")
 
@@ -268,7 +310,7 @@ def _why_move(rec_act, sit, to_call, hand):
 TOP_RANK = 12  # ranks up to here (about AKo, TT) really are "the strongest"
 
 
-def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
+def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=None):
     rank = HAND_RANK.get(hand, 168) + 1
     pct = max(1, round(100 * rank / 169))
     facts = [("Deine Hand", f"{hand_words(hand)}, Platz {rank} von 169"),
@@ -280,7 +322,8 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         facts.append(("Nötige Gewinnchance", percent(need)))
 
     n_opp = len(d.get("villains") or ())
-    explain = [_why_move(rec_act, sit, d["to_call"], hand)] + _explain_hand(hand)
+    before = actions[:d["n_action"]] if actions is not None else []
+    explain = [_why_move(rec_act, sit, d["to_call"], hand, before, positions)] + _explain_hand(hand)
     explain.append(f"Von 169 möglichen Starthänden sind {rank - 1} stärker als deine.")
     close = rec_act in ("raise", "call") and rank > 12
     if close and n_opp >= 5:

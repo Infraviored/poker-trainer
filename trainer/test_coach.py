@@ -97,6 +97,11 @@ for hand, strongest in (("98s", False), ("A5s", False), ("AA", True), ("AKo", Tr
 assert "stark genug, um mehr" not in _why_move("call", "vs_open", 150, "TT")
 assert "triffst du zu selten" not in _why_move("fold", "vs_4bet+", 150, "TT")
 assert "haben deshalb meist Schwächeres" not in _why_move("raise", "limped", 100, "76s")
+# a fold against a raise names who raised from where and only hands that really are ahead
+open_utg1 = [{"street": "preflop", "type": "raise", "seat": 4, "name": "Solide 5", "forced": False}]
+why = _why_move("fold", "vs_open", 300, "KJo", open_utg1, {4: "UTG+1"})
+assert "Solide 5 hat aus früher Position (UTG+1) erhöht." in why and "so viel" not in why, why
+assert all(h in why for h in ("Paare ab Buben", "Ass-König", "König-Dame", "Ass-Bube")) and "König-Zehn" not in why, why
 # folding with slightly more than the needed chance must not claim the price was too high
 thin = {**d_shove, "to_call": 1000, "pot": 6000, "n_action": 1}
 for hero_cards in (("Ah", "8c"), ("7h", "6h"), ("Ac", "2d"), ("9s", "9h")):

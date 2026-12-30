@@ -240,7 +240,8 @@ class App:
             hand = hand_class(*hero.cards)
             sit, opener_pos, n_limp = ranges.classify_preflop(seen, hero.idx, lambda i: g.seats[i].position)
             rec_act, _ = ranges.recommend(hand, hero.position, sit, opener_pos, n_limp)
-            simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen)
+            simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen,
+                                   positions={s.idx: s.position for s in g.seats})
         else:
             simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb)
         # the situation as it was at this moment: what "copy for an AI" hands on
