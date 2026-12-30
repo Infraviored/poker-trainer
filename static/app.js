@@ -59,7 +59,9 @@
     const n = st.seats.length;
     const wrap = $("#seats"); wrap.innerHTML = "";
     const W = $("#table").clientWidth || 800, H = $("#table").clientHeight || 400;
-    const scale = Math.max(0.6, Math.min(1, W / 760));
+    // phones lay the seats out as a grid (style.css), so nothing is scaled down there
+    const phone = window.matchMedia("(max-width:600px)").matches;
+    const scale = phone ? 1 : Math.max(0.6, Math.min(1, W / 760));
     const halfW = ((n >= 7 ? 56 : 66) + 4) * scale, halfH = 72 * scale;
     const xr = Math.min(41, (W / 2 - halfW) / W * 100), yr = Math.min(36, (H / 2 - halfH) / H * 100 + 8);
     st.seats.forEach((s, i) => {
@@ -67,7 +69,7 @@
       const x = 50 + xr * Math.cos(ang), y = 50 + yr * Math.sin(ang);
       const el = document.createElement("div");
       el.className = "seat" + (n >= 7 ? " compact" : "") + (s.is_hero ? " hero" : "") + (s.folded ? " folded" : "") + (st.over ? " shown" : "") + (st.to_act === i && !st.over ? " toact" : "") + (st.over && st.winners.includes(i) ? " winner" : "");
-      el.style.left = x + "%"; el.style.top = y + "%";
+      if (!phone) { el.style.left = x + "%"; el.style.top = y + "%"; }
       if (scale < 1) el.style.transform = `translate(-50%,-50%) scale(${scale.toFixed(2)})`;
       const net = st.over ? (s.won - s.invested) : null;
       el.innerHTML = `<div class="box">
@@ -81,7 +83,9 @@
       const cs = el.querySelector(".cards");
       (s.cards || []).forEach(c => cs.appendChild(cardEl(c, true)));
       wrap.appendChild(el);
-      if (s.street_invested > 0 && !st.over) {
+      if (s.street_invested > 0 && !st.over && phone) {
+        el.querySelector(".box").insertAdjacentHTML("beforeend", `<div class="bet">${fmt(bb(s.street_invested), 1)}</div>`);
+      } else if (s.street_invested > 0 && !st.over) {
         const b = document.createElement("div");
         b.className = "bet";
         b.style.left = (50 + 24 * Math.cos(ang)) + "%"; b.style.top = (50 + 17 * Math.sin(ang)) + "%";
