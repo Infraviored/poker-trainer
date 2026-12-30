@@ -101,6 +101,7 @@ BOOT = r"""
   const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("could not download " + src)); document.head.appendChild(s); });
   const syncFS = (py, populate) => new Promise((res, rej) => py.FS.syncfs(populate, (e) => e ? rej(e) : res()));
   window.PT_STANDALONE = true;
+  window.PT_BUILD = "__BUILD__";
   try {
     msg("Downloading Python runtime…", "About 15 MB the first time; your browser caches it afterwards.");
     await loadScript(PYODIDE_BASE + "pyodide.js");
@@ -237,6 +238,10 @@ def build():
     html = html.replace('<script src="/app.js"></script>', boot)
     html = html.replace("<title>Poker Trainer</title>", "<title>Poker Trainer</title>\n<!-- Single-file build. Open in any modern browser. Hands are stored in the browser; Settings → Save database file to keep a copy. -->")
 
+    # lets an open page notice that a newer one has been published
+    version = hashlib.sha256(html.encode()).hexdigest()[:12]
+    html = html.replace("__BUILD__", version)
+
     out_dir = os.path.join(ROOT, "dist")
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "PokerTrainer.html")
@@ -248,6 +253,8 @@ def build():
     with open(os.path.join(docs, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
     open(os.path.join(docs, ".nojekyll"), "w").close()
+    with open(os.path.join(docs, "version.txt"), "w") as f:
+        f.write(version)
     return out
 
 

@@ -58,6 +58,12 @@ out_jam = preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 120
                          "street_invested": 0, "to": 1200}, "raise", "raise", "rfi", 0, 100)
 assert out_jam["verdict"] == "ok", out_jam
 
+early = preflop("66", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0,
+                       "villains": [{}] * 7}, "fold", "raise", "rfi", 0, 100)
+assert early["verdict"] == "minor" and "Sechsen" in early["explain"][0], early
+assert preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0},
+               "fold", "raise", "rfi", 0, 100)["verdict"] == "major"
+
 app = App(":memory:")
 seen = set()
 for _ in range(400):
@@ -67,7 +73,7 @@ for _ in range(400):
         kind = rng.choice(["fold", "call", "call", "raise"])
         st = app.act(kind, legal["max_raise_to"] if rng.random() < 0.05 else legal["min_raise_to"])
         c = st["coach"]
-        assert c and c["why"] and c["verdict"] in ("ok", "note", "minor", "major"), c
+        assert c and c["why"] and c["explain"] and c["verdict"] in ("ok", "note", "minor", "major"), c
         assert "cards" not in json.dumps(c)
         seen.add((c["street"], c["verdict"]))
     assert all(d["simple"] for d in app.last_review["decisions"])

@@ -211,7 +211,21 @@
   const fold = () => act("fold");
   const check = () => act(S && S.legal && S.legal.call ? "call" : "check");
   const raise = () => act("raise", sizingBB);
+  // a tab left open keeps running the old page: offer a reload once a newer one is published
+  async function checkVersion() {
+    if (!window.PT_BUILD || $("#newver")) return;
+    try {
+      const r = await fetch("version.txt?t=" + Date.now(), { cache: "no-store" });
+      const v = r.ok ? (await r.text()).trim() : "";
+      if (!v || v === window.PT_BUILD) return;
+      const b = document.createElement("button");
+      b.id = "newver"; b.textContent = "Neue Version da: hier neu laden";
+      b.onclick = () => location.replace(location.pathname + "?v=" + v);
+      $("#coachbox").before(b);
+    } catch (e) { /* offline: keep playing */ }
+  }
   async function next() {
+    checkVersion();
     clearTimeout(autoTimer);
     if (busy || !S || !S.over) return;
     busy = true;
@@ -265,12 +279,13 @@
   const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
   let coachOpen = false;
   const factsHTML = (f) => `<table class="facts">${f.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
+  const explainHTML = (e) => (e || []).map(t => `<p class="c-exp">${esc(t)}</p>`).join("");
   function renderCoach(c) {
     const box = $("#coachbox");
     if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
     box.className = c.verdict;
-    box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span><button id="c-more" class="mini">${coachOpen ? "Weniger" : "Mehr"}</button></div>
-      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? factsHTML(c.facts) : ""}`;
+    box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span><button id="c-more" class="mini">${coachOpen ? "Weniger" : "Warum?"}</button></div>
+      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? explainHTML(c.explain) + factsHTML(c.facts) : ""}`;
     $("#c-more").onclick = () => { coachOpen = !coachOpen; renderCoach(c); };
   }
 
@@ -283,7 +298,7 @@
       <div class="top"><span><b>${STREET[d.street]}</b> ${d.board ? mini(d.board.split(" ")) : ""}</span><span>${ACT[d.chosen]}</span></div>
       <div class="choice"><span class="badge ${d.verdict}">${WORD[d.verdict]}</span> ${esc(s.why)}</div>
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
-      <details><summary>Zahlen</summary>${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
+      <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
   }
   function renderReview(rv, handId, extra) {
     const net = rv.net_bb;
