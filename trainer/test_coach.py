@@ -64,6 +64,12 @@ assert early["verdict"] == "minor" and "Sechsen" in early["explain"][0], early
 assert preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000, "street_invested": 0},
                "fold", "raise", "rfi", 0, 100)["verdict"] == "major"
 
+raised = [{"street": "preflop", "seat": 1, "type": "raise", "amount": 250, "forced": False}]
+bb_call = {"street": "preflop", "n_action": 1, "pot": 400, "to_call": 150, "stack": 9900, "street_invested": 100, "villains": [{"seat": 1}]}
+a5 = preflop("A5o", bb_call, "call", "fold", "vs_open", 0, 100, actions=raised)
+assert a5["verdict"] == "note" and "27%" in a5["why"], a5
+assert preflop("72o", bb_call, "call", "fold", "vs_open", 0, 100, actions=raised)["verdict"] == "major"
+
 app = App(":memory:")
 seen = set()
 for _ in range(400):

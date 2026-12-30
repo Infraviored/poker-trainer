@@ -173,6 +173,12 @@ RANK_DE = dict(zip("23456789TJQKA", ["Zweien", "Dreien", "Vieren", "Fünfen", "S
                                      "Achten", "Neunen", "Zehnen", "Buben", "Damen", "Könige", "Asse"]))
 
 
+def _cards_for(hand):
+    """Two example cards for a class label like 'AKs'."""
+    ranks = "23456789TJQKA"
+    return [ranks.index(hand[0]) * 4, ranks.index(hand[1]) * 4 + (0 if hand.endswith("s") else 1)]
+
+
 def _explain_hand(hand):
     """What makes this starting hand (169-class label like '66' or 'AKs') good or bad."""
     ranks = "23456789TJQKA"
@@ -195,8 +201,7 @@ def _explain_hand(hand):
             out.append("Beide haben dieselbe Farbe, ein Flush ist also möglich. Das hilft ein wenig.")
         if hi - lo == 1:
             out.append("Die Werte liegen direkt nebeneinander, eine Straße ist also möglich.")
-    cards = [hi * 4, lo * 4 + (0 if hand.endswith("s") else 1)]
-    eq = estimate_equity(cards, [], [(1.0, False, False)], random.Random(hi * 13 + lo), n=1500)
+    eq = estimate_equity(_cards_for(hand), [], [(1.0, False, False)], random.Random(hi * 13 + lo), n=1500)
     out.append(f"Gegen eine zufällige Hand gewinnst du etwa {eq:.0%}. "
                "Gegen mehrere Gegner deutlich seltener.")
     return out
@@ -218,7 +223,6 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         need = d["to_call"] / (pot_eff + d["to_call"])
         facts.append(("Mitgehen kostet", f"{d['to_call'] / bb:g} BB in einen Pot von {pot_eff / bb:g} BB"))
         facts.append(("Nötige Gewinnchance", f"{need:.0%}"))
-    strength = f"Deine Hand gehört zu den besten {pct} %." if pct <= 50 else "Deine Hand ist schwächer als der Durchschnitt."
 
     n_opp = len(d.get("villains") or ())
     explain = _explain_hand(hand)
@@ -234,6 +238,18 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         explain.append(_explain_price(d["to_call"], pot_eff, bb))
     explain.append("Die Bewertung folgt einer Starthand-Tabelle. Sie ist eine Faustregel, keine exakte Rechnung.")
     big = "minor" if close else "major"
+
+    # one opponent left who raised: hand rank alone says nothing about the price, so compare the two chances
+    eq = None
+    seen = actions[:d["n_action"]] if actions is not None else []
+    if d["to_call"] and n_opp == 1:
+        seat = d["villains"][0]["seat"]
+        if any(a["seat"] == seat and a["type"] == "raise" and not a.get("forced") for a in seen):
+            eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, seen)], random.Random(rank), n=3000)
+            facts.insert(2, ("Deine Gewinnchance (geschätzt)", f"{eq:.0%}"))
+            explain.insert(len(explain) - 1,
+                           f"Gegen die Hände, mit denen der Gegner erhöht, gewinnst du etwa {eq:.0%}. "
+                           f"Nötig sind {need:.0%}. Ein Teil davon geht verloren, weil du oft vorher aufgeben musst.")
 
     def r(v, why, best=None, tag=None):
         return _res(v, why, best, tag, facts, explain)
@@ -252,7 +268,13 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
     if rec_act == "fold":
         if chosen == "fold":
             return r("ok", "Weglegen war in Ordnung.")
-        return r("major", strength + " Damit verlierst du auf Dauer Chips.", "Fold", "too loose")
+        if chosen == "call" and eq is not None and rank <= 85 and eq >= need:
+            both = f"Du gewinnst etwa {eq:.0%}, nötig sind {need:.0%}."
+            if eq >= need + 0.07:
+                return r("note", "Knapp, aber vertretbar. " + both)
+            return r("minor", "Sehr knapp. " + both + " Weglegen ist etwas besser.", "Fold", "too loose")
+        return r("major", "Für diese Lage ist die Hand zu schwach. Damit verlierst du auf Dauer Chips.",
+                 "Fold", "too loose")
     if rec_act == "raise":
         if chosen == "fold":
             why = ("Die Hand ist gut genug zum Erhöhen. Weglegen ist etwas zu vorsichtig." if close
