@@ -257,3 +257,30 @@ for _r in (_s, _o):
     assert "Faustregel" not in _all and "169" not in _all and len(_r["explain"]) <= 2, _all
     assert dict(_r["facts"])["Lage"] == "MP: noch niemand dabei", _r["facts"]
 print("ok short explanation")
+
+# the text for an AI coach: old verdicts are graded again, in portions, and it stays short enough to paste
+from .analysis import RULES, regrade
+
+_app = App(":memory:")
+for _i in range(120):
+    while not _app.game.over:
+        _app.act(rng.choice(["fold", "call", "call", "raise"]), _app.game.legal_actions(_app.game.seats[0])["min_raise_to"])
+    _app.next_hand()
+_n = _app.db.count()
+assert _app.db.stale_ids(RULES) == []
+for _hid, _rec, _rv in _app.db.all_raw():
+    _app.db.update_review(_hid, {**_rv, "rules": "old", "n_mistakes": 99})
+assert len(_app.db.stale_ids(RULES)) == _n
+code, _out = dispatch(_app, "POST", "/api/coachreport")
+assert code == 200 and ("done" in _out or "text" in _out)
+_steps = 0
+while "text" not in (_out := _app.coach_report(budget=0.2)):
+    assert _out["done"] <= _out["total"] == _n
+    _steps += 1
+assert _app.db.stale_ids(RULES) == [] and all(rv["n_mistakes"] < 99 for _, _, rv in _app.db.all_raw())
+_t = _out["text"]
+assert len(_t) <= 25000 and f"{_n} Hände" in _t and "genau 3 konkrete Regeln" in _t, len(_t)
+assert all(h in _t for h in ("## Gesamt", "## Wo das Geld bleibt", "## Gegnertypen", "größten Verlusthände")), _t[:500]
+_hid, _rec, _rv = _app.db.all_raw()[0]
+assert regrade(_rec, dict(_rv)) == _rv  # grading again changes nothing
+print("ok coach report,", len(_t), "characters")

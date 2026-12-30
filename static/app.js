@@ -150,11 +150,11 @@
         const hn = s.is_hero && s.hand_name ? `<span class="hn">${s.hand_name}</span>` : "";
         // opponents: the position shares the stack line, so it never covers a name; a shown hand takes the line
         const line = s.is_hero ? stack : st.over && s.hand_name ? stack : `${pos}${stack}`;
-        el.innerHTML = `<div class="box">${info}${s.is_hero ? pos : ""}<div class="name">${s.name}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
+        el.innerHTML = `<div class="box">${s.is_hero ? pos : ""}<div class="name">${s.name}${info}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
       } else {
-        el.innerHTML = `<div class="box">${info}${pos}
+        el.innerHTML = `<div class="box">${pos}
         ${net ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
-        <div class="name">${s.name}</div>
+        <div class="name">${s.name}${info}</div>
         <div class="style">${styles && styles[s.style] ? styles[s.style].label : ""}</div>
         <div class="stack">${fmt(bb(s.stack), 1)} bb${s.allin && !st.over ? " · All-in" : ""}</div>
         <div class="cards"></div>
@@ -626,6 +626,7 @@
     const c = s.coach;
     $("#tab-stats").innerHTML = `
       <p class="st-head"><b>${s.hands} Hände</b>, davon heute ${S.session.hands}. Ergebnis: <b class="num ${s.net_bb >= 0 ? "pos" : "neg"}">${sign(s.net_bb)} bb</b>${cash}</p>
+      <button id="st-copy">Für KI kopieren</button>
       <h3>Das Wichtigste</h3>${main || '<p class="muted">Keine große Schwachstelle in den Zahlen.</p>'}
       ${chartSVG(s.cumulative)}
       <details class="guide"><summary>Ausführliche Analyse</summary>
@@ -641,6 +642,34 @@
         <div><h3>Beste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.best_hands)}</table></div>
         <div><h3>Schlechteste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.worst_hands)}</table></div>
       </div></details>`;
+    $("#st-copy").onclick = (e) => copyReport(e.currentTarget);
+  }
+  // one text over all hands for an AI coach. Building it can take longer than the browser lets a tap
+  // write the clipboard: then the button keeps the text and the next tap copies it.
+  async function copyReport(btn) {
+    if (!btn.report) {
+      btn.disabled = true; btn.textContent = "Wird erstellt …";
+      for (;;) {
+        const r = await api("/api/coachreport", {});
+        if (r.error) { btn.disabled = false; btn.textContent = "Für KI kopieren"; return; }
+        if (r.text) { btn.report = r.text; break; }
+        btn.textContent = `Wird erstellt … ${r.done} von ${r.total} Händen`;
+        await new Promise(res => setTimeout(res, 30));
+      }
+      btn.disabled = false;
+    }
+    let ok = false;
+    try { await navigator.clipboard.writeText(btn.report); ok = true; }
+    catch (e) {
+      const t = document.createElement("textarea"); t.value = btn.report; t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select(); ok = document.execCommand("copy"); t.remove();
+    }
+    if (ok) { btn.textContent = "Kopiert ✓ Jetzt in den KI-Chat einfügen"; btn.report = null; }
+    else if (!btn.tried) { btn.tried = true; btn.textContent = "Fertig. Tippe noch einmal zum Kopieren"; }
+    else if (!$("#st-text")) {  // no clipboard at all: show the text to copy by hand
+      const t = document.createElement("textarea"); t.id = "st-text"; t.readOnly = true; t.value = btn.report; t.rows = 10;
+      btn.after(t); t.select(); btn.textContent = "Bitte den Text unten markieren und kopieren";
+    }
   }
   function chartSVG(cum) {
     if (!cum || cum.length < 2) return "";

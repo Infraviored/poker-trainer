@@ -13,10 +13,10 @@ import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-from . import coach, ranges, walk
+from . import coach, ranges, report, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
-from .analysis import review_hand, aggregate, hand_flags
+from .analysis import RULES, review_hand, regrade, aggregate, hand_flags
 from .cards import card_str, hand_class, num
 from .db import DB
 
@@ -298,6 +298,23 @@ class App:
                       winners=walk.real_winners(g.record), pot=walk.shown_pot([s["invested"] for s in g.record["seats"]]))
         return st
 
+    def coach_report(self, budget=0.3):
+        """The text for an AI coach. Hands graded by older rules are graded again first, `budget` seconds
+        per call, so the page can show progress and stays usable: {"done", "total"} until {"text"}."""
+        stale = self.db.stale_ids(RULES)
+        stop = time.time() + budget
+        k = 0
+        for hid in stale:
+            h = self.db.get_hand(hid)
+            self.db.update_review(hid, regrade(h["raw"], h["review"]))
+            k += 1
+            if time.time() >= stop:
+                break
+        total = self.db.count()
+        if k < len(stale):
+            return {"done": total - len(stale) + k, "total": total}
+        return {"text": report.build(self.db.all_raw())}
+
     def stats(self):
         return aggregate((rec, rv) for _, rec, rv in self.db.all_raw())
 
@@ -340,6 +357,8 @@ def dispatch(app, method, url, body=None):
             return 404, {"error": "not found"}
         if method == "POST":
             with app.lock:
+                if path == "/api/coachreport":  # POST: it writes grades, and the browser build saves after POSTs
+                    return 200, app.coach_report()
                 if path == "/api/clear":
                     app.db.clear()
                     app.last_hand_id = app.replace_id = app.last_review = None

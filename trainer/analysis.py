@@ -1,4 +1,5 @@
 """Hand review (per decision) and aggregate hero statistics / leak finder."""
+import hashlib
 import random
 from collections import Counter, defaultdict
 from math import comb
@@ -8,6 +9,15 @@ from .walk import result_reason
 from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, num, pretty
 
 _rng = random.Random(12345)
+def _stamp(*modules):
+    h = hashlib.sha256()
+    for m in modules:
+        with open(m.__file__, "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:10]
+
+
+RULES = _stamp(live, ranges)  # stored verdicts carrying another stamp were graded by other rules
 _PF_EQ = {}  # 169-class -> preflop equity vs one random hand (cached)
 
 
@@ -39,13 +49,49 @@ def _preflop_situation(rec, d, hero):
     return ranges.classify_preflop(rec["actions"][: d["n_action"]], hero["idx"], lambda i: seats[i])
 
 
+def _grade(rec, d, hero, hand):
+    """The verdict on one decision, and before the flop the spot it was judged in."""
+    bb, chosen = rec["bb"], d["chosen"]
+    if d["street"] != "preflop":
+        return live.postflop(hero["cards"], d, chosen, rec["actions"], bb), None
+    sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
+    rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
+    simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
+                          positions={s["idx"]: s["position"] for s in rec["seats"]},
+                          hero_pos=hero["position"], opener_pos=opener_pos)
+    return simple, (sit, opener_pos, n_limp, rec_act, label)
+
+
+def _totals(decisions):
+    """Counts and tags over the graded decisions of one hand."""
+    majors = sum(d["verdict"] == "major" for d in decisions)
+    return {
+        "n_mistakes": majors, "n_minor": sum(d["verdict"] == "minor" for d in decisions),
+        "summary": "Keine groben Fehler" if majors == 0 else f"{majors} grobe{'r' if majors == 1 else ''} Fehler",
+        "tags": [d["simple"]["tag"] or "Fehler" for d in decisions if d["verdict"] == "major"],
+    }
+
+
+def regrade(rec, review):
+    """A stored review brought to the current rules. Only the verdicts are computed again, not the
+    Monte-Carlo background numbers, which do not depend on the rules."""
+    hero = next(s for s in rec["seats"] if s["is_hero"])
+    todo = [d for d in rec["hero_decisions"] if d["chosen"] is not None]
+    old = review.get("decisions")
+    if old is None or len(old) != len(todo):
+        return review_hand(rec)
+    hand = hand_class(*hero["cards"])
+    for out, d in zip(old, todo):
+        simple, _ = _grade(rec, d, hero, hand)
+        out.update(simple=simple, verdict=simple["verdict"], text=simple["why"])
+    return {**review, **_totals(old), "rules": RULES}
+
+
 def review_hand(rec):
     hero = next(s for s in rec["seats"] if s["is_hero"])
     bb = rec["bb"]
     hand = hand_class(*hero["cards"])
     decisions = []
-    majors = minors = 0
-    tags = []
     for d in rec["hero_decisions"]:
         if d["chosen"] is None:
             continue
@@ -62,13 +108,10 @@ def review_hand(rec):
         }
         pot_odds = tc / (pot + tc) if tc > 0 else None
         out["pot_odds"] = round(pot_odds, 3) if pot_odds is not None else None
-        if d["street"] == "preflop":
-            sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
-            rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
+        simple, spot = _grade(rec, d, hero, hand)
+        if spot:
+            sit, opener_pos, n_limp, rec_act, label = spot
             out.update({"situation": sit, "recommended": rec_act, "chart": label})
-            simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
-                                  positions={s["idx"]: s["position"] for s in rec["seats"]},
-                                  hero_pos=hero["position"], opener_pos=opener_pos)
             out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb)
         else:
             vill = [v["cards"] for v in d["villains"]]
@@ -76,23 +119,12 @@ def review_hand(rec):
             eq_rand = equity_vs_random(hero["cards"], d["board"], n_opp=min(len(vill), 2), n=300, rng=_rng)
             made = describe(eval7(hero["cards"] + d["board"]))
             out.update({"eq_known": round(eq_known, 3), "eq_random": round(eq_rand, 3), "made": made})
-            simple = live.postflop(hero["cards"], d, chosen, rec["actions"], bb)
             out["math"] = _math_postflop(d, hero, eq_known, eq_rand, pot_odds, bb)
-        verdict, text = simple["verdict"], simple["why"]
-        out["simple"] = simple
-        out["verdict"] = verdict
-        out["text"] = text
-        if verdict == "major":
-            majors += 1
-            tags.append(simple["tag"] or "Fehler")
-        elif verdict == "minor":
-            minors += 1
+        out.update(simple=simple, verdict=simple["verdict"], text=simple["why"])
         decisions.append(out)
-    summary = "Keine groben Fehler" if majors == 0 else f"{majors} grobe{'r' if majors == 1 else ''} Fehler"
     return {
         "hand": hand, "position": hero["position"], "net_bb": _bb(hero["net"], bb),
-        "decisions": decisions, "n_mistakes": majors, "n_minor": minors, "summary": summary,
-        "tags": tags, "result": result_reason(rec),
+        "decisions": decisions, **_totals(decisions), "result": result_reason(rec), "rules": RULES,
     }
 
 

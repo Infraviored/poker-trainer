@@ -96,6 +96,13 @@ class DB:
         with self.lock, self.conn:
             self.conn.execute("UPDATE hands SET review=? WHERE id=?", (json.dumps(review), hid))
 
+    def stale_ids(self, rules):
+        """Hands whose stored verdicts were not graded with these rules."""
+        with self.lock:
+            rows = self.conn.execute("SELECT id FROM hands WHERE review IS NULL OR instr(review, ?) = 0 ORDER BY id",
+                                     (f'"rules": "{rules}"',)).fetchall()
+        return [r[0] for r in rows]
+
     def all_raw(self):
         with self.lock:
             rows = self.conn.execute("SELECT id, raw, review FROM hands ORDER BY id").fetchall()
