@@ -11,9 +11,11 @@ import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
+from . import coach, ranges
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import review_hand, aggregate, hand_flags
+from .cards import hand_class
 from .db import DB
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -172,14 +174,19 @@ class App:
         return self.state()
 
     def _coach_now(self):
-        """Verdict for the decision just made, without any opponent card in it."""
+        """Verdict for the decision just made, without touching any opponent card."""
         g = self.game
         d = g.hero_decisions[-1]
-        rec = {"bb": g.bb, "actions": list(g.actions), "hero_decisions": [d],
-               "seats": [{"idx": s.idx, "is_hero": s.is_hero, "position": s.position,
-                          "cards": list(s.cards), "net": 0} for s in g.seats]}
-        out = review_hand(rec)["decisions"][0]
-        return {**out["simple"], "chosen": out["chosen"], "street": out["street"]}
+        hero = g.seats[0]
+        seen = list(g.actions[: d["n_action"]])
+        if d["street"] == "preflop":
+            hand = hand_class(*hero.cards)
+            sit, opener_pos, n_limp = ranges.classify_preflop(seen, hero.idx, lambda i: g.seats[i].position)
+            rec_act, _ = ranges.recommend(hand, hero.position, sit, opener_pos, n_limp)
+            simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen)
+        else:
+            simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb)
+        return {**simple, "chosen": d["chosen"], "street": d["street"]}
 
     def next_hand(self):
         if not self.game.over:

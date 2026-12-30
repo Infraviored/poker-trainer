@@ -36,10 +36,12 @@ def _range_of(seat, actions):
     return share, bet, called
 
 
-def _connects(cards, board):
+def _connects(cards, board, base_cat=None):
     """Did this hand hit the board: pair or better using a hole card, or a draw."""
     full = list(cards) + board
-    if category(eval7(full)) > (category(eval7(board)) if len(board) == 5 else _board_cat(board)):
+    if base_cat is None:
+        base_cat = category(eval7(board)) if len(board) == 5 else _board_cat(board)
+    if category(eval7(full)) > base_cat:
         return True
     if len(board) == 5:
         return False
@@ -47,9 +49,20 @@ def _connects(cards, board):
         if sum(c & 3 == s for c in full) >= 4 and any(c & 3 == s for c in cards):
             return True
     ranks = {c >> 2 for c in full}
+    hole_ranks = {c >> 2 for c in cards}
+    board_ranks = {c >> 2 for c in board}
     if 12 in ranks:
         ranks.add(-1)
-    return any(len(ranks & set(range(lo, lo + 5))) >= 4 for lo in range(-1, 9))
+    if 12 in hole_ranks:
+        hole_ranks.add(-1)
+    if 12 in board_ranks:
+        board_ranks.add(-1)
+    for lo in range(-1, 9):
+        win = set(range(lo, lo + 5))
+        got = len(ranks & win)
+        if got >= 4 and got > len(board_ranks & win) and (hole_ranks & win):
+            return True
+    return False
 
 
 def _board_cat(board):
@@ -61,33 +74,84 @@ def _board_cat(board):
     return 0
 
 
+def _effective_pot(d, actions):
+    """Pot size minus any uncallable excess above hero's all-in cap on this street."""
+    pot = d["pot"]
+    if not actions or not d["to_call"]:
+        return pot
+    hero_cap = d["street_invested"] + d["to_call"]
+    street = d["street"]
+    street_put = {}
+    for a in actions:
+        if a["street"] == street:
+            seat = a["seat"]
+            street_put[seat] = street_put.get(seat, 0) + a["amount"]
+    excess = sum(put - hero_cap for put in street_put.values() if put > hero_cap)
+    return max(0, pot - excess)
+
+
 def estimate_equity(hero, board, ranges_, rng, n=400):
     """Hero's share of the pot against one guessed range per opponent."""
     known = set(hero) | set(board)
     rem = [c for c in range(52) if c not in known]
+    n_rem = len(rem)
+    base_cat = (category(eval7(board)) if len(board) == 5 else _board_cat(board)) if board else 0
     pools = []
     for share, bet, called in ranges_:
         allowed = None if share >= 1 else top_percent(share * 100)
         keep_miss = 0.25 if bet else 0.4 if called else 1.0
-        pools.append((allowed, keep_miss))
+        combos = None
+        if allowed is not None:
+            combos = [(rem[i], rem[j]) for i in range(n_rem) for j in range(i + 1, n_rem)
+                      if hand_class(rem[i], rem[j]) in allowed]
+        pools.append((combos, keep_miss))
+    need = 5 - len(board)
+    hero_list = list(hero)
     total = 0.0
     for _ in range(n):
-        deck = rem[:]
-        rng.shuffle(deck)
+        used = set()
         hands = []
-        for allowed, keep_miss in pools:
-            for _try in range(60):
-                a, b = rng.sample(deck, 2)
-                if allowed is not None and hand_class(a, b) not in allowed:
-                    continue
-                if keep_miss < 1 and board and not _connects((a, b), board) and rng.random() > keep_miss:
-                    continue
-                break
-            deck.remove(a)
-            deck.remove(b)
-            hands.append([a, b])
-        full = board + deck[:5 - len(board)]
-        hv = eval7(list(hero) + full)
+        for combos, keep_miss in pools:
+            picked = fallback = None
+            if combos:
+                n_combos = len(combos)
+                for _try in range(40):
+                    a, b = combos[rng.randrange(n_combos)]
+                    if a in used or b in used:
+                        continue
+                    fallback = (a, b)
+                    if keep_miss < 1 and board and not _connects((a, b), board, base_cat) and rng.random() > keep_miss:
+                        continue
+                    picked = (a, b)
+                    break
+            else:
+                for _try in range(40):
+                    a = b = -1
+                    while a == b or a in used or b in used:
+                        a = rem[rng.randrange(n_rem)]
+                        b = rem[rng.randrange(n_rem)]
+                    fallback = (a, b)
+                    if keep_miss < 1 and board and not _connects((a, b), board, base_cat) and rng.random() > keep_miss:
+                        continue
+                    picked = (a, b)
+                    break
+            if picked is None:
+                picked = fallback
+            if picked is None:
+                a = b = -1
+                while a == b or a in used or b in used:
+                    a = rem[rng.randrange(n_rem)]
+                    b = rem[rng.randrange(n_rem)]
+                picked = (a, b)
+            used.add(picked[0])
+            used.add(picked[1])
+            hands.append([picked[0], picked[1]])
+        if need:
+            avail = [c for c in rem if c not in used]
+            full = board + rng.sample(avail, need)
+        else:
+            full = board
+        hv = eval7(hero_list + full)
         ties = 1
         for h in hands:
             v = eval7(h + full)
@@ -105,14 +169,15 @@ def _res(verdict, why, best=None, tag=None, facts=()):
             "facts": [list(f) for f in facts]}
 
 
-def preflop(hand, d, chosen, rec_act, sit, n_limp, bb):
+def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
     rank = HAND_RANK.get(hand, 168) + 1
     pct = max(1, round(100 * rank / 169))
     facts = [("Deine Hand", f"{hand}, Platz {rank} von 169"),
              ("Laut Starthand-Tabelle", "Check" if rec_act == "check" else ACT_DE[rec_act])]
     if d["to_call"]:
-        need = d["to_call"] / (d["pot"] + d["to_call"])
-        facts.append(("Mitgehen kostet", f"{d['to_call'] / bb:g} BB in einen Pot von {d['pot'] / bb:g} BB"))
+        pot_eff = _effective_pot(d, actions[:d["n_action"]] if actions is not None else None)
+        need = d["to_call"] / (pot_eff + d["to_call"])
+        facts.append(("Mitgehen kostet", f"{d['to_call'] / bb:g} BB in einen Pot von {pot_eff / bb:g} BB"))
         facts.append(("Nötige Gewinnchance", f"{need:.0%}"))
     strength = f"Deine Hand gehört zu den besten {pct} %." if pct <= 50 else "Deine Hand ist schwächer als der Durchschnitt."
 
@@ -122,7 +187,8 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb):
     if chosen == rec_act or (chosen == "check" and rec_act == "fold"):
         if chosen == "raise" and d.get("to"):
             size = d["to"] / bb
-            if sit in ("rfi", "limped") and not 2.0 <= size <= 4.5 + n_limp:
+            is_allin = d["to"] >= d["street_invested"] + d["stack"]
+            if sit in ("rfi", "limped") and not is_allin and not 2.0 <= size <= 4.5 + n_limp:
                 return r("minor", "Erhöhen ist richtig, aber die Höhe ist ungewöhnlich.", "2 bis 3 BB")
         good = {"fold": "Zu schwach für diese Lage, weg damit.",
                 "call": "Gut genug, um billig mitzugehen.",
@@ -165,8 +231,9 @@ def postflop(hero, d, chosen, actions, bb):
         return _res(v, why, best, tag, facts)
 
     if tc > 0:
-        need = tc / (pot + tc)
-        ev = eq * (pot + tc) - tc
+        pot_eff = _effective_pot(d, seen)
+        need = tc / (pot_eff + tc)
+        ev = eq * (pot_eff + tc) - tc
         facts.append(("Nötig zum Mitgehen", f"{need:.0%}"))
         facts.append(("Call bringt im Schnitt", f"{ev / bb:+.1f} BB"))
         chance = f"Du gewinnst etwa {eq:.0%}, nötig wären {need:.0%}."
@@ -177,14 +244,16 @@ def postflop(hero, d, chosen, actions, bb):
         if chosen == "call":
             if eq < need - 0.05:
                 return r("major" if eq < need - 0.15 else "minor", chance + " Das ist zu teuer.", "Fold", "bad call")
-            if eq > max(0.75, strong) and not river:
+            can_raise = d.get("legal", {}).get("raise", True)
+            if eq > max(0.75, strong) and not river and can_raise:
                 return r("minor", "Du liegst klar vorne. Erhöhen bringt mehr.", "Raise", "passive")
             return r("ok", chance + " Mitgehen lohnt sich.")
         if eq >= strong:
             return r("ok", "Du liegst wahrscheinlich vorne. Erhöhen ist richtig.")
         if eq < 0.3:
             if n > 1:
-                return r("minor", "Bluff gegen mehrere Gegner klappt selten.", "Fold", "bluff")
+                return r("minor", "Bluff gegen mehrere Gegner klappt selten.",
+                         "Call" if eq >= need else "Fold", "bluff")
             return r("note", "Das ist ein Bluff. Er lohnt nur, wenn der Gegner oft aufgibt.")
         return r("minor", "Deine Hand ist nur mittel. Erhöhen vertreibt vor allem schlechtere Hände.",
                  "Call" if eq >= need else "Fold", "thin raise")
