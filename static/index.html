@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8">
-<title>Poker Trainer</title>
+<title>Poker-Trainer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
 <meta name="mobile-web-app-capable" content="yes">
@@ -13,18 +13,18 @@
 </head>
 <body>
 <header id="topbar">
-  <div class="brand">♠ Poker Trainer</div>
+  <div class="brand">♠ Poker-Trainer</div>
   <div class="sess">
-    Hand <b id="handno">–</b> ·
-    Session <b id="sess-hands">0</b> hands, <b id="sess-net" class="num">0</b> bb,
-    <b id="hph">0</b>/hr · DB <b id="total">0</b> hands
-    <span id="stackinfo" class="hidden">· Stack <b id="stack">–</b> bb <span id="buyins" class="muted"></span>
-      <button id="btn-topup" class="hidden" title="Top up to buy-in (between hands)">Top up <kbd>T</kbd></button></span>
+    Runde <b id="handno">–</b> ·
+    heute <b id="sess-hands">0</b>, <b id="sess-net" class="num">0</b> bb,
+    <b id="hph">0</b>/Std. · gesamt <b id="total">0</b>
+    <span id="stackinfo" class="hidden">· Stapel <b id="stack">–</b> bb <span id="buyins" class="muted"></span>
+      <button id="btn-topup" class="hidden" title="Auf den Einkauf auffüllen (zwischen zwei Händen)">Auffüllen <kbd>T</kbd></button></span>
   </div>
   <div class="controls">
-    <label><input type="checkbox" id="autodeal"> Auto-deal <kbd>A</kbd></label>
-    <label>delay <input type="number" id="delay" value="600" min="0" max="5000" step="100"> ms</label>
-    <button id="btn-help" title="Hotkeys">?</button>
+    <label><input type="checkbox" id="autodeal"> Auto-Austeilen <kbd>A</kbd></label>
+    <label>Pause <input type="number" id="delay" value="600" min="0" max="5000" step="100"> ms</label>
+    <button id="btn-help" title="Hilfe">?</button>
   </div>
 </header>
 
@@ -45,30 +45,32 @@
 
     <div id="actions">
       <div class="row">
-        <button id="btn-fold" class="act fold">Fold <kbd>F</kbd></button>
-        <button id="btn-check" class="act check">Check <kbd>C</kbd></button>
-        <button id="btn-raise" class="act raise">Raise to <span id="raise-amt">–</span> <kbd>R</kbd></button>
-        <button id="btn-save" class="act side hidden">Merken</button>
+        <button id="btn-fold" class="act fold">Passen <kbd>F</kbd></button>
+        <button id="btn-check" class="act check">Checken <kbd>C</kbd></button>
+        <button id="btn-raise" class="act raise">Erhöhen auf <span id="raise-amt">–</span> <kbd>R</kbd></button>
         <button id="btn-next" class="act next hidden">Nächste Hand <kbd>Space</kbd></button>
       </div>
       <div class="row" id="sizing">
         <div id="presets"></div>
         <input type="range" id="slider" min="0" max="100" step="1">
         <input type="number" id="amount" step="0.5" min="0"> <span class="unit">bb</span>
-        <span class="hint">↑/↓ ±1bb · <kbd>M</kbd> min · <kbd>P</kbd> pot · <kbd>I</kbd> all-in</span>
+        <span class="hint">↑/↓ ±1bb · <kbd>M</kbd> Minimum · <kbd>P</kbd> Pot · <kbd>I</kbd> All-in</span>
       </div>
     </div>
+    <div id="replaybar" class="hidden">
+      <div id="rp-caption"></div>
+      <div class="rp-row"><button id="rp-back" class="act">‹ Zurück</button><button id="rp-fwd" class="act raise">Weiter ›</button><button id="rp-end" class="act">Ende</button><button id="rp-leave" class="act fold">Schließen</button></div>
+    </div>
     <div id="log"></div>
-    <button id="btn-copy" class="act">Gemerkte Hände kopieren (0)</button>
   </section>
 
   <aside id="panel">
     <nav id="tabs">
       <button data-tab="review" class="on">Rückblick</button>
-      <button data-tab="stats">Stats</button>
-      <button data-tab="history">History</button>
-      <button data-tab="settings">Settings</button>
-      <button id="btn-totable" class="totable mobile-only" title="Back to the table">▲</button>
+      <button data-tab="stats">Statistik</button>
+      <button data-tab="history">Verlauf</button>
+      <button data-tab="settings">Einstellungen</button>
+      <button id="btn-totable" class="totable mobile-only" title="Zurück zum Tisch">▲</button>
     </nav>
     <div id="tab-review" class="tab on"><p class="muted">Nach der Hand stehen hier alle deine Züge.</p></div>
     <div id="tab-stats" class="tab"></div>
@@ -80,35 +82,39 @@
 <div id="help" class="hidden">
   <div class="box">
     <div id="hotkeys">
-    <h3>Hotkeys</h3>
+    <h3>Tasten</h3>
     <table>
-      <tr><td><kbd>F</kbd></td><td>Fold</td></tr>
-      <tr><td><kbd>C</kbd></td><td>Check / Call</td></tr>
-      <tr><td><kbd>R</kbd> / <kbd>Enter</kbd></td><td>Bet / Raise to the shown amount</td></tr>
-      <tr><td><kbd>1</kbd>–<kbd>5</kbd></td><td>Pick a size preset and bet/raise immediately</td></tr>
-      <tr><td><kbd>M</kbd> <kbd>P</kbd> <kbd>I</kbd></td><td>Set min / pot / all-in</td></tr>
-      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Adjust amount ±1bb</td></tr>
-      <tr><td><kbd>Space</kbd> / <kbd>N</kbd></td><td>Next hand</td></tr>
-      <tr><td><kbd>A</kbd></td><td>Toggle auto-deal</td></tr>
-      <tr><td><kbd>T</kbd></td><td>Top up stack to buy-in (cash game, between hands)</td></tr>
-      <tr><td><kbd>S</kbd> <kbd>H</kbd> <kbd>V</kbd></td><td>Stats / History / Review tab</td></tr>
+      <tr><td><kbd>F</kbd></td><td>Passen</td></tr>
+      <tr><td><kbd>C</kbd></td><td>Checken / Mitgehen</td></tr>
+      <tr><td><kbd>R</kbd> / <kbd>Enter</kbd></td><td>Setzen / Erhöhen auf den gezeigten Betrag</td></tr>
+      <tr><td><kbd>1</kbd>–<kbd>5</kbd></td><td>Vorgeschlagene Höhe wählen und sofort setzen</td></tr>
+      <tr><td><kbd>M</kbd> <kbd>P</kbd> <kbd>I</kbd></td><td>Minimum / Pot / All-in</td></tr>
+      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Betrag ±1 bb</td></tr>
+      <tr><td><kbd>Leertaste</kbd> / <kbd>N</kbd></td><td>Nächste Hand</td></tr>
+      <tr><td><kbd>A</kbd></td><td>Auto-Austeilen an/aus</td></tr>
+      <tr><td><kbd>T</kbd></td><td>Stapel auffüllen (Cashgame, zwischen den Händen)</td></tr>
+      <tr><td><kbd>S</kbd> <kbd>H</kbd> <kbd>V</kbd></td><td>Statistik / Verlauf / Rückblick</td></tr>
     </table>
     </div>
     <div id="glossary">
-      <h3>Math glossary</h3>
+      <h3>Begriffe</h3>
       <table>
-        <tr><td>Pot odds</td><td>call ÷ (pot + call). The equity you need for a call to break even. Facing 5 into 10: 5/(15+5) = 25%.</td></tr>
-        <tr><td>Equity</td><td>Your share of the pot if all cards were dealt out, i.e. your chance to win (ties split). “vs actual hands” uses the opponents’ real cards (hindsight); “vs random” is what you could estimate at the table.</td></tr>
-        <tr><td>EV(call)</td><td>equity × (pot + call) − call. Average chips won per call, immediate odds only. Positive = profitable.</td></tr>
-        <tr><td>Outs</td><td>Unseen cards that flip who is ahead. Rule of 4: outs × 4 ≈ % to hit with two cards to come (flop); rule of 2 with one card (turn).</td></tr>
-        <tr><td>MDF</td><td>Minimum defence frequency = pot ÷ (pot + bet). The share of your range that must continue so a pure bluff cannot auto-profit.</td></tr>
-        <tr><td>Bluff breakeven</td><td>risk ÷ (risk + reward). How often the opponent must fold for a bet with no equity to break even. ⅔ pot needs 40%, pot needs 50%.</td></tr>
-        <tr><td>Opponent needs</td><td>bet ÷ (pot + 2 × bet). The equity the opponent needs to call your bet. Bigger bets demand more equity.</td></tr>
-        <tr><td>Chart / range</td><td>Reference 100bb ranges per position in PokerStove notation (22+ = all pairs, A5s+ = A5s..AKs, ATo+ = ATo..AKo). % = share of all 1326 starting combos.</td></tr>
-        <tr><td>Hand rank</td><td>Where your starting hand sits among all 169 hand classes, ordered by equity vs one random hand (AA = 1).</td></tr>
+        <tr><td>bb / BB</td><td>Big Blind, die Maßeinheit für alle Beträge. „3 bb“ sind drei Pflichteinsätze.</td></tr>
+        <tr><td>Blinds</td><td>Die zwei Pflichteinsätze vor dem Austeilen: Small Blind (halber) und Big Blind (ganzer).</td></tr>
+        <tr><td>Flop, Turn, River</td><td>Die Tischkarten: erst drei, dann die vierte, dann die fünfte.</td></tr>
+        <tr><td>Pot / All-in</td><td>Das Geld in der Mitte / alles setzen, was man hat.</td></tr>
+        <tr><td>BTN, SB, BB</td><td>Button (Geber, ist nach dem Flop zuletzt dran), Small Blind, Big Blind.</td></tr>
+        <tr><td>UTG, UTG+1, MP</td><td>Frühe Plätze: vor dem Flop zuerst dran, deshalb nur gute Hände spielen.</td></tr>
+        <tr><td>HJ, CO</td><td>Die zwei Plätze vor dem Button (späte Plätze).</td></tr>
+        <tr><td>AKs, AKo</td><td>Ass und König. s = gleiche Farbe, o = verschiedene Farben. T = Zehn, J = Bube, Q = Dame.</td></tr>
+        <tr><td>Gewinnchance</td><td>Dein Anteil am Pot, wenn man die restlichen Karten sehr oft austeilt.</td></tr>
+        <tr><td>Nötige Chance</td><td>Einsatz ÷ (Pot + Einsatz). Gewinnst du öfter, lohnt sich das Mitgehen.</td></tr>
+        <tr><td>Nachsteigern (3-Bet)</td><td>Eine Erhöhung noch einmal erhöhen.</td></tr>
+        <tr><td>VPIP / PFR</td><td>Anteil der Hände, für die du freiwillig zahlst / vor dem Flop erhöhst.</td></tr>
+        <tr><td>Flop weitersetzen (C-Bet)</td><td>Wer vor dem Flop erhöht hat, setzt auf dem Flop wieder.</td></tr>
       </table>
     </div>
-    <button id="help-close">Close</button>
+    <button id="help-close">Schließen</button>
   </div>
 </div>
 <script src="/app.js"></script>

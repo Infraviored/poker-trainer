@@ -14,8 +14,8 @@ SUITS = "cdhs"
 SUIT_SYMBOL = {"c": "♣", "d": "♦", "h": "♥", "s": "♠"}
 
 CAT_NAMES = [
-    "High Card", "Pair", "Two Pair", "Three of a Kind", "Straight",
-    "Flush", "Full House", "Four of a Kind", "Straight Flush",
+    "Höchste Karte", "Ein Paar", "Zwei Paare", "Drilling", "Straße",
+    "Flush", "Full House", "Vierling", "Straight Flush",
 ]
 
 

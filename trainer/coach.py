@@ -11,7 +11,7 @@ from .cards import category, eval7, hand_class
 
 CAT_DE = ["nur hohe Karte", "ein Paar", "zwei Paare", "Drilling", "Straße",
           "Flush", "Full House", "Vierling", "Straight Flush"]
-ACT_DE = {"fold": "Fold", "check": "Check", "call": "Call", "raise": "Raise"}
+ACT_DE = {"fold": "Passen", "check": "Checken", "call": "Mitgehen", "raise": "Erhöhen"}
 
 
 def _range_of(seat, actions):
@@ -213,35 +213,60 @@ def _explain_price(cost, pot, bb):
             f"Das lohnt sich nur, wenn du öfter als {need:.0%} gewinnst.")
 
 
-def _why_move(rec_act, sit, to_call):
-    """The reason for the recommended move, in one paragraph."""
+def _why_move(rec_act, sit, to_call, hand):
+    """The reason for the recommended move, in one paragraph, true for the rank of this hand."""
+    rank = HAND_RANK.get(hand, 168) + 1
+    top = rank <= TOP_RANK
     if rec_act == "raise":
         if sit == "rfi":
             return ("Warum erhöhen? Legen alle weg, gehören dir sofort die Blinds. Wer mitgeht, "
                     "ist meist allein oder zu zweit, und du gibst den Ton an.")
         if sit == "limped":
             other = "mitgehst" if to_call else "checkst"
-            return ("Warum erhöhen? Die anderen sind nur billig mitgegangen und haben deshalb meist "
-                    "Schwächeres als du. Erhöhst du, zahlen schlechtere Hände mehr ein oder geben auf, "
-                    f"und du hast weniger Gegner. Wenn du nur {other}, sehen alle die nächsten Karten "
-                    "billig und können dich überholen.")
-        return ("Warum noch einmal erhöhen? Deine Hand gehört zu den stärksten. Meist hast du gerade "
-                "die beste, dann soll jetzt mehr Geld in den Pot.")
+            lead = ("Die anderen sind nur billig mitgegangen und haben deshalb meist Schwächeres als du. "
+                    "Erhöhst du, zahlen schlechtere Hände mehr ein oder geben auf" if rank <= 40 else
+                    "Die anderen sind nur billig mitgegangen und haben oft nichts Starkes. Deine Hand ist selbst "
+                    "nur mittel, aber wenn du Druck machst, geben einige gleich auf")
+            return (f"Warum erhöhen? {lead}, und du hast weniger Gegner. Wenn du nur {other}, sehen alle die "
+                    "nächsten Karten billig und können dich überholen.")
+        if top:
+            return ("Warum noch einmal erhöhen? Deine Hand gehört zu den stärksten. Meist hast du gerade "
+                    "die beste, dann soll jetzt mehr Geld in den Pot.")
+        hits = []
+        if hand.endswith("s"):
+            hits.append("einen Flush")
+        if len(hand) == 3 and abs("23456789TJQKA".index(hand[0]) - "23456789TJQKA".index(hand[1])) <= 2:
+            hits.append("eine Straße")
+        later = f" Geht er mit, kannst du immer noch {' oder '.join(hits)} treffen." if hits else ""
+        ace = " Dein Ass macht es außerdem unwahrscheinlicher, dass er zwei Asse hat." if "A" in hand else ""
+        return (f"Warum noch einmal erhöhen? Deine Hand ist keine der stärksten (Platz {rank} von 169). "
+                "Die Tabelle erhöht damit trotzdem, um Druck zu machen: Oft gibt der Gegner gleich auf und du "
+                "gewinnst den Pot, ohne etwas treffen zu müssen." + later + ace)
     if rec_act == "call":
+        if top:
+            return ("Warum nur mitgehen? Die Hand ist stark. In dieser Lage rät die Tabelle trotzdem, nur "
+                    "mitzugehen: So bleiben auch schwächere Hände der Gegner im Spiel.")
         return ("Warum nur mitgehen? Die Hand ist gut genug, um die nächsten Karten zu sehen, "
                 "aber nicht stark genug, um mehr Geld zu riskieren.")
     if rec_act == "check":
-        return ("Warum nur checken? Weiterschauen kostet nichts, und zum Erhöhen ist die Hand zu "
-                "schwach: Wer dann mitgeht, hat meist Besseres.")
+        return ("Warum nur checken? Weiterschauen kostet nichts, und die Hand ist nicht stark genug, "
+                "um freiwillig mehr Geld hineinzulegen.")
+    if rank <= 40:
+        lead = ("nach so viel Erhöhen haben die Gegner meist noch Besseres." if sit.startswith("vs_") else
+                "aus dieser Position können nach dir noch viele etwas Besseres haben.")
+        return f"Warum weglegen? Die Hand sieht gut aus (Platz {rank} von 169), aber {lead}"
     return ("Warum weglegen? Mit dieser Hand triffst du zu selten so gut, dass du deinen Einsatz "
             "mit Gewinn zurückbekommst.")
+
+
+TOP_RANK = 12  # ranks up to here (about AKo, TT) really are "the strongest"
 
 
 def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
     rank = HAND_RANK.get(hand, 168) + 1
     pct = max(1, round(100 * rank / 169))
     facts = [("Deine Hand", f"{hand}, Platz {rank} von 169"),
-             ("Laut Starthand-Tabelle", "Check" if rec_act == "check" else ACT_DE[rec_act])]
+             ("Laut Starthand-Tabelle", ACT_DE[rec_act])]
     if d["to_call"]:
         pot_eff = _effective_pot(d, actions[:d["n_action"]] if actions is not None else None)
         need = d["to_call"] / (pot_eff + d["to_call"])
@@ -249,7 +274,7 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         facts.append(("Nötige Gewinnchance", f"{need:.0%}"))
 
     n_opp = len(d.get("villains") or ())
-    explain = [_why_move(rec_act, sit, d["to_call"])] + _explain_hand(hand)
+    explain = [_why_move(rec_act, sit, d["to_call"], hand)] + _explain_hand(hand)
     explain.append(f"Von 169 möglichen Starthänden sind {rank - 1} stärker als deine.")
     close = rec_act in ("raise", "call") and rank > 12
     if close and n_opp >= 5:
@@ -281,9 +306,9 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
             is_allin = d["to"] >= d["street_invested"] + d["stack"]
             if sit in ("rfi", "limped") and not is_allin and not 2.0 <= size <= 4.5 + n_limp:
                 return r("minor", "Erhöhen ist richtig, aber die Höhe ist ungewöhnlich.", "2 bis 3 BB")
-        good = {"fold": "Zu schwach für diese Lage, weg damit.",
-                "call": "Gut genug, um billig mitzugehen.",
-                "raise": "Starke Hand, also Druck machen.",
+        good = {"fold": "Für diese Lage nicht stark genug, weg damit.",
+                "call": "Gut genug zum Mitgehen.",
+                "raise": "Starke Hand, also Druck machen." if rank <= TOP_RANK else "Richtig, hier macht man Druck.",
                 "check": "Du siehst die nächste Karte gratis."}
         return r("ok", good[chosen])
     if rec_act == "fold":
@@ -293,24 +318,24 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
             both = f"Du gewinnst etwa {eq:.0%}, nötig sind {need:.0%}."
             if eq >= need + 0.07:
                 return r("note", "Knapp, aber vertretbar. " + both)
-            return r("minor", "Sehr knapp. " + both + " Weglegen ist etwas besser.", "Fold", "too loose")
-        return r("major", "Für diese Lage ist die Hand zu schwach. Damit verlierst du auf Dauer Chips.",
-                 "Fold", "too loose")
+            return r("minor", "Sehr knapp. " + both + " Weglegen ist etwas besser.", "Passen", "too loose")
+        return r("major", "Für diese Lage ist die Hand nicht stark genug. Damit verlierst du auf Dauer Chips.",
+                 "Passen", "too loose")
     if rec_act == "raise":
         if chosen == "fold":
             why = ("Die Hand ist gut genug zum Erhöhen. Weglegen ist etwas zu vorsichtig." if close
                    else "Diese Hand ist sehr stark. Weglegen verschenkt Geld.")
-            return r(big, why, "Raise", "too tight")
+            return r(big, why, "Erhöhen", "too tight")
         if chosen == "call" and sit in ("rfi", "limped"):
-            return r("major", "Nicht nur mitgehen. Wenn du spielst, dann erhöhe.", "Raise", "limp")
-        return r("minor", "Zu brav. Mit dieser Hand lohnt sich Erhöhen.", "Raise", "passive")
+            return r("major", "Nicht nur mitgehen. Wenn du spielst, dann erhöhe.", "Erhöhen", "limp")
+        return r("minor", "Zu brav. Mit dieser Hand lohnt sich Erhöhen.", "Erhöhen", "passive")
     if rec_act == "call":
         if chosen == "fold":
-            return r(big, "Die Hand ist gut genug, um mitzugehen.", "Call", "too tight")
-        return r("minor", "Erhöhen geht, Mitgehen ist hier aber besser.", "Call")
+            return r(big, "Die Hand ist gut genug, um mitzugehen.", "Mitgehen", "too tight")
+        return r("minor", "Erhöhen geht, Mitgehen ist hier aber besser.", "Mitgehen")
     if chosen == "fold":
-        return r("major", "Nie folden, wenn Check nichts kostet.", "Check", "too tight")
-    return r("minor", "Ohne gute Hand lieber gratis weiterschauen.", "Check")
+        return r("major", "Nie passen, wenn Checken nichts kostet.", "Checken", "too tight")
+    return r("minor", "Ohne gute Hand lieber gratis weiterschauen.", "Checken")
 
 
 def postflop(hero, d, chosen, actions, bb):
@@ -339,13 +364,16 @@ def postflop(hero, d, chosen, actions, bb):
                    f"die zu ihrem bisherigen Verhalten passen, und der Rest ausgeteilt. Du gewinnst dabei etwa {eq:.0%}.")
 
     def r(v, why, best=None, tag=None):
-        reason = {"Raise": "Warum erhöhen? Du liegst vorne: Schlechtere Hände zahlen noch, und wer auf eine "
+        reason = {"Erhöhen": "Warum erhöhen? Du liegst vorne: Schlechtere Hände zahlen noch, und wer auf eine "
                            "Straße oder einen Flush wartet, muss für die nächste Karte bezahlen.",
                   "halben bis ganzen Pot setzen": "Warum setzen? Checkst du, zahlt niemand etwas, und die Gegner "
                                                   "sehen die nächste Karte umsonst.",
-                  "Call": "Warum mitgehen? Du gewinnst öfter, als der Preis verlangt. Auf Dauer bleibt Geld übrig.",
-                  "Fold": "Warum weglegen? Du gewinnst seltener, als der Preis verlangt. Auf Dauer verlierst du Geld.",
-                  "Check": "Warum checken? Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz."}.get(best)
+                  "Mitgehen": "Warum mitgehen? Du gewinnst öfter, als der Preis verlangt. Auf Dauer bleibt Geld übrig.",
+                  "Passen": "Warum weglegen? Du gewinnst seltener, als der Preis verlangt. Auf Dauer verlierst du Geld.",
+                  "Checken": "Warum checken? Es kostet nichts." if tag == "too tight" else
+                             "Warum checken? Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz."}.get(best)
+        if tag == "too tight":
+            reason = "Warum nicht passen? Checken kostet nichts, und du kannst mit der nächsten Karte noch gewinnen."
         return _res(v, why, best, tag, facts, ([reason] if reason else []) + explain)
 
     if tc > 0:
@@ -354,28 +382,30 @@ def postflop(hero, d, chosen, actions, bb):
         ev = eq * (pot_eff + tc) - tc
         explain.append(_explain_price(tc, pot_eff, bb))
         facts.append(("Nötig zum Mitgehen", f"{need:.0%}"))
-        facts.append(("Call bringt im Schnitt", f"{ev / bb:+.1f} BB"))
+        facts.append(("Mitgehen bringt im Schnitt", f"{ev / bb:+.1f} BB"))
         chance = f"Du gewinnst etwa {eq:.0%}, nötig wären {need:.0%}."
         if chosen == "fold":
             if eq > need + 0.10:
-                return r("major" if eq > 0.45 else "minor", chance + " Mitgehen hätte sich gelohnt.", "Call", "bad fold")
+                return r("major" if eq > 0.45 else "minor", chance + " Mitgehen hätte sich gelohnt.", "Mitgehen", "bad fold")
+            if eq > need:
+                return r("ok", "Knapp. " + chance + " Weglegen ist vertretbar.")
             return r("ok", "Zu teuer für deine Chancen. Gut weggelegt.")
         if chosen == "call":
             if eq < need - 0.05:
-                return r("major" if eq < need - 0.15 else "minor", chance + " Das ist zu teuer.", "Fold", "bad call")
+                return r("major" if eq < need - 0.15 else "minor", chance + " Das ist zu teuer.", "Passen", "bad call")
             can_raise = d.get("legal", {}).get("raise", True)
             if eq > max(0.75, strong) and not river and can_raise:
-                return r("minor", "Du liegst klar vorne. Erhöhen bringt mehr.", "Raise", "passive")
-            return r("ok", chance + " Mitgehen lohnt sich.")
+                return r("minor", "Du liegst klar vorne. Erhöhen bringt mehr.", "Erhöhen", "passive")
+            return r("ok", chance + (" Mitgehen lohnt sich." if eq >= need else " Knapp, Mitgehen ist vertretbar."))
         if eq >= strong:
             return r("ok", "Du liegst wahrscheinlich vorne. Erhöhen ist richtig.")
         if eq < 0.3:
             if n > 1:
                 return r("minor", "Bluff gegen mehrere Gegner klappt selten.",
-                         "Call" if eq >= need else "Fold", "bluff")
+                         "Mitgehen" if eq >= need else "Passen", "bluff")
             return r("note", "Das ist ein Bluff. Er lohnt nur, wenn der Gegner oft aufgibt.")
         return r("minor", "Deine Hand ist nur mittel. Erhöhen vertreibt vor allem schlechtere Hände.",
-                 "Call" if eq >= need else "Fold", "thin raise")
+                 "Mitgehen" if eq >= need else "Passen", "thin raise")
 
     if chosen == "check":
         if eq > strong + (0.1 if not river else 0.05):
@@ -383,10 +413,10 @@ def postflop(hero, d, chosen, actions, bb):
                      f"Du liegst klar vorne ({eq:.0%}). Setz etwas, sonst verschenkst du Geld.",
                      "halben bis ganzen Pot setzen", "missed value")
         if eq < 0.3 and n == 1:
-            return r("ok", "Schwache Hand, Check ist gut. Ein Bluff wäre möglich, wenn der Gegner vorsichtig spielt.")
-        return r("ok", "Check ist hier richtig. Der Pot bleibt klein.")
+            return r("ok", "Schwache Hand, Checken ist gut. Ein Bluff wäre möglich, wenn der Gegner vorsichtig spielt.")
+        return r("ok", "Checken ist hier richtig. Der Pot bleibt klein.")
     if chosen == "fold":
-        return r("major", "Nie folden, wenn Check nichts kostet.", "Check", "too tight")
+        return r("major", "Nie passen, wenn Checken nichts kostet.", "Checken", "too tight")
     size = ((d.get("to") or 0) - d["street_invested"]) / pot if pot else 0
     fold_needed = size / (1 + size)
     facts.append(("Dein Einsatz", f"{size:.0%} vom Pot"))
@@ -395,12 +425,12 @@ def postflop(hero, d, chosen, actions, bb):
         explain.append("Bluffen heißt: Du gewinnst vor allem, wenn der Gegner aufgibt. "
                        f"Bei diesem Einsatz muss er das öfter als in {fold_needed:.0%} der Fälle tun.")
         if n > 1:
-            return r("minor", f"Bluff gegen {n} Gegner klappt selten.", "Check", "bluff")
+            return r("minor", f"Bluff gegen {n} Gegner klappt selten.", "Checken", "bluff")
         return r("note", f"Das ist ein Bluff. Er lohnt, wenn der Gegner öfter als {fold_needed:.0%} aufgibt.")
     if eq >= strong:
         if size > 1.6:
             return r("minor", "Vorne bist du, aber so viel zahlt kaum jemand.", "halben bis ganzen Pot setzen", "overbet")
         return r("ok", f"Du liegst wahrscheinlich vorne ({eq:.0%}). Schlechtere Hände sollen zahlen.")
     if size > 0.8:
-        return r("minor", "Für eine mittlere Hand ist das viel Geld.", "kleiner setzen oder Check", "overbet")
-    return r("ok", "Mittelstarke Hand, kleiner Einsatz ist vertretbar. Check wäre auch gut.")
+        return r("minor", "Für eine mittlere Hand ist das viel Geld.", "kleiner setzen oder checken", "overbet")
+    return r("ok", "Mittelstarke Hand, kleiner Einsatz ist vertretbar. Checken wäre auch gut.")

@@ -12,7 +12,7 @@ import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-from . import coach, ranges
+from . import coach, ranges, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import review_hand, aggregate, hand_flags
@@ -22,15 +22,15 @@ from .db import DB
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 # Ready-made line-ups (7 bots for an 8-handed table; shorter tables take the first seats).
 TABLE_PRESETS = {
-    "live12": {"label": "Live 1/1–1/2 mix", "desc": "Typical low-stakes live table: a fish, a calling station, an old man coffee, a student, a regular, a gambler, a nit.",
+    "live12": {"label": "Kneipenrunde", "desc": "Typischer kleiner Tisch: Fisch, Mitgeher, Opa, Student, Stammspieler, Zocker und Fels.",
                "bots": ["fish", "station", "omc", "theory", "tag", "gambler", "nit"]},
-    "students": {"label": "University game", "desc": "Mostly math students who know the theory, one nit, one fish.",
+    "students": {"label": "Uni-Runde", "desc": "Vor allem Mathe-Studenten, dazu ein Fels und ein Fisch.",
                  "bots": ["theory", "theory", "lag", "tag", "theory", "nit", "fish"]},
-    "soft": {"label": "Soft home game", "desc": "Fish, stations, a gambler, an OMC: practise pure value betting.",
+    "soft": {"label": "Leichte Heimrunde", "desc": "Fische, Mitgeher, ein Zocker, ein Opa: übe, starke Hände zu setzen.",
              "bots": ["fish", "station", "gambler", "omc", "fish", "station", "fish"]},
-    "tough": {"label": "Tough regs", "desc": "Students and regulars only: practise not getting exploited.",
+    "tough": {"label": "Harte Gegner", "desc": "Nur Studenten und Stammspieler: übe, dich nicht ausnutzen zu lassen.",
               "bots": ["theory", "tag", "lag", "theory", "tag", "lag", "nit"]},
-    "online": {"label": "Online mix", "desc": "The original line-up: TAG, LAG, fish, maniac, nit.",
+    "online": {"label": "Online-Mix", "desc": "Solide, Druck, Fisch, Wilder, Fels.",
                "bots": ["tag", "lag", "fish", "maniac", "nit", "tag", "fish"]},
 }
 DEFAULT_CFG = {
@@ -83,7 +83,7 @@ class App:
         while len(bots) < n - 1:
             bots.append({"style": "tag", "params": {}})
         self.memory = TableMemory()  # what the new table has seen of you: nothing yet
-        seats = [Seat(0, "You", stack, is_hero=True)]
+        seats = [Seat(0, "Du", stack, is_hero=True)]
         for i in range(1, n):
             b = bots[i - 1]
             seats.append(Seat(i, f"{STYLES[b['style']]['label']} {i}", stack,
@@ -120,10 +120,10 @@ class App:
                     if s.stack < g.bb:  # busted: automatic rebuy
                         s.stack += buyin
                         self.session_buyins += 1
-                        self.notices.append(f"You busted. Rebuy #{self.session_buyins - 1}: +{buyin // g.bb} bb")
+                        self.notices.append(f"Pleite. Neu eingekauft (Nr. {self.session_buyins - 1}): +{buyin // g.bb} bb")
                 elif s.stack < g.bb * BOT_REBUY_BELOW_BB:
                     s.stack = buyin
-                    self.notices.append(f"{s.name} rebuys to {buyin // g.bb} bb")
+                    self.notices.append(f"{s.name} kauft nach: {buyin // g.bb} bb")
             g.new_hand()
         if g.over:  # everyone folded to hero's blind before acting (rare: all-in blinds)
             self._finish()
@@ -131,16 +131,16 @@ class App:
     def topup(self):
         g = self.game
         if not g.over:
-            raise ValueError("top up between hands only")
+            raise ValueError("Auffüllen geht nur zwischen zwei Händen")
         if self.cfg["mode"] != "cash":
-            raise ValueError("top up only in cash game mode")
+            raise ValueError("Auffüllen geht nur im Cashgame")
         hero = g.seats[0]
         add = self._buyin() - hero.stack
         if add <= 0:
-            raise ValueError("stack already at or above buy-in")
+            raise ValueError("Dein Stapel ist schon voll")
         hero.stack += add
         self.session_topups += 1
-        self.notices = [f"Topped up +{add / g.bb:.1f} bb to {hero.stack / g.bb:.1f} bb"]
+        self.notices = [f"Aufgefüllt: +{add / g.bb:.1f} bb auf {hero.stack / g.bb:.1f} bb"]
         return self.state()
 
     def _finish(self):
@@ -156,9 +156,9 @@ class App:
     def act(self, kind, to):
         g = self.game
         if g.over:
-            raise ValueError("hand is over, deal next")
+            raise ValueError("Die Hand ist vorbei, teile die nächste aus")
         if g.to_act != 0:
-            raise ValueError("not your turn")
+            raise ValueError("Du bist nicht dran")
         kind, to = g.act(0, kind, int(to or 0)) if False else (kind, to)
         # record intent then apply (act() normalizes illegal choices)
         legal = g.legal_actions(g.seats[0])
@@ -186,7 +186,7 @@ class App:
         """Back to the hero's previous decision in this hand: same cards, same bots, same dice.
         A hand already finished stays stored; the replay is stored as another one."""
         if not self.undo_stack:
-            raise ValueError("nothing to undo")
+            raise ValueError("Es gibt nichts zurückzunehmen")
         self.game, self.memory, self.last_coach, self.session_hands, self.session_net = self.undo_stack.pop()
         self.rng = self.game.rng
         self.notices = []
@@ -209,7 +209,7 @@ class App:
 
     def next_hand(self):
         if not self.game.over:
-            raise ValueError("hand still in progress")
+            raise ValueError("Die Hand läuft noch")
         self._deal()
         return self.state()
 
@@ -278,10 +278,15 @@ def dispatch(app, method, url, body=None):
                 return 200, app.db.list_hands(int(q.get("limit", ["100"])[0]), int(q.get("offset", ["0"])[0]))
             if path.startswith("/api/hand/"):
                 h = app.db.get_hand(int(path.rsplit("/", 1)[1]))
-                if h and any("math" not in d for d in h["review"].get("decisions", [])):
-                    h["review"] = review_hand(h["raw"])  # stored before math explanations existed
+                if h:
+                    # always graded with the current rules: hands stored earlier carry English or outdated texts
+                    rec = h["raw"]
+                    h["review"] = review_hand(rec)
                     app.db.update_review(h["id"], h["review"])
-                return (200, h) if h else (404, {"error": "not found"})
+                    h["analysis"] = walk.analyze(rec, h["review"])
+                    h["replay"] = walk.replay(rec)
+                    h["raw"] = walk.localize(rec)
+                return (200, h) if h else (404, {"error": "nicht gefunden"})
             if path == "/api/export":
                 return 200, [{"id": i, "hand": r, "review": rv} for i, r, rv in app.db.all_raw()]
             return 404, {"error": "not found"}

@@ -65,7 +65,7 @@ def build_snapshot():
     return manifest
 
 PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/"
-PY_FILES = ["__init__.py", "cards.py", "ranges.py", "bots.py", "game.py", "coach.py", "analysis.py", "db.py", "server.py", "hand_order.json"]
+PY_FILES = ["__init__.py", "cards.py", "ranges.py", "bots.py", "game.py", "coach.py", "analysis.py", "walk.py", "db.py", "server.py", "hand_order.json"]
 
 
 def read(*parts):
@@ -90,7 +90,7 @@ BOOT = r"""
 @keyframes pt-slide{0%{margin-left:-30%}100%{margin-left:100%}}
 #pt-boot.err .bar{display:none}#pt-boot.err .msg{color:#f05d5d}
 </style>
-<div id="pt-boot"><div class="box"><div class="brand">♠ Poker Trainer</div><div class="msg" id="pt-boot-msg">Starting…</div><div class="sub" id="pt-boot-sub"></div><div class="bar"><i></i></div></div></div>
+<div id="pt-boot"><div class="box"><div class="brand">♠ Poker-Trainer</div><div class="msg" id="pt-boot-msg">Startet …</div><div class="sub" id="pt-boot-sub"></div><div class="bar"><i></i></div></div></div>
 <script>
 (async () => {
   const PYODIDE_BASE = __PYODIDE__;
@@ -98,24 +98,24 @@ BOOT = r"""
   const APP_JS = __APP_JS__;
   const $m = document.getElementById("pt-boot-msg"), $s = document.getElementById("pt-boot-sub");
   const msg = (m, sub) => { $m.textContent = m; if (sub !== undefined) $s.textContent = sub; };
-  const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("could not download " + src)); document.head.appendChild(s); });
+  const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Download fehlgeschlagen: " + src)); document.head.appendChild(s); });
   const syncFS = (py, populate) => new Promise((res, rej) => py.FS.syncfs(populate, (e) => e ? rej(e) : res()));
   window.PT_STANDALONE = true;
   window.PT_BUILD = "__BUILD__";
   try {
-    msg("Downloading Python runtime…", "About 15 MB the first time; your browser caches it afterwards.");
+    msg("Lade Python …", "Beim ersten Mal etwa 15 MB, danach merkt sich der Browser das.");
     await loadScript(PYODIDE_BASE + "pyodide.js");
     const py = await loadPyodide({ indexURL: PYODIDE_BASE });
-    msg("Loading database module…", "");
+    msg("Lade die Datenbank …", "");
     await py.loadPackage("sqlite3");
-    msg("Installing poker engine…", "");
+    msg("Richte das Spiel ein …", "");
     py.FS.mkdirTree("/app/trainer");
     for (const [name, text] of Object.entries(SRC)) py.FS.writeFile("/app/" + name, text);
     py.FS.mkdirTree("/data");
     let persistent = false;
     try { py.FS.mount(py.FS.filesystems.IDBFS, {}, "/data"); await syncFS(py, true); persistent = true; }
     catch (e) { console.warn("Persistent storage unavailable:", e); }
-    msg("Opening hand database…");
+    msg("Öffne deine Hände …");
     py.runPython(`
 import sys
 sys.path.insert(0, "/app")
@@ -150,16 +150,16 @@ def handle(method, url, body):
     try { const r = await origFetch("data/hands.json", { cache: "no-store" }); if (r.ok) snapshot = await r.json(); } catch (e) {}
     const decryptSnapshot = async (buf, pass, iters) => {
       const u8 = new Uint8Array(buf), magic = "PTENC1";
-      for (let i = 0; i < magic.length; i++) if (u8[i] !== magic.charCodeAt(i)) throw new Error("snapshot file is damaged");
+      for (let i = 0; i < magic.length; i++) if (u8[i] !== magic.charCodeAt(i)) throw new Error("die veröffentlichte Datei ist beschädigt");
       const salt = u8.slice(6, 22), iv = u8.slice(22, 38), mac = u8.slice(38, 70), ct = u8.slice(70);
       const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
       const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iters || 150000 }, base, 512));
       const macKey = await crypto.subtle.importKey("raw", bits.slice(32), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
       const signed = new Uint8Array(32 + ct.length); signed.set(salt, 0); signed.set(iv, 16); signed.set(ct, 32);
-      if (!await crypto.subtle.verify("HMAC", macKey, mac, signed)) throw new Error("wrong key");
+      if (!await crypto.subtle.verify("HMAC", macKey, mac, signed)) throw new Error("falscher Schlüssel");
       const aesKey = await crypto.subtle.importKey("raw", bits.slice(0, 32), { name: "AES-CBC" }, false, ["decrypt"]);
       const plain = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, aesKey, ct);
-      if (typeof DecompressionStream === "undefined") throw new Error("this browser is too old to unpack the snapshot");
+      if (typeof DecompressionStream === "undefined") throw new Error("dieser Browser ist zu alt, um die Datei zu entpacken");
       const stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"));
       return new Uint8Array(await new Response(stream).arrayBuffer());
     };
@@ -168,14 +168,14 @@ def handle(method, url, body):
       if (!snapshot || !key) return { added: 0, skipped: true };
       if (!force && ls.get(STAMP_LS) === snapshot.stamp) return { added: 0, skipped: true };
       const r = await origFetch("data/hands.enc", { cache: "no-store" });
-      if (!r.ok) throw new Error("could not download the snapshot");
+      if (!r.ok) throw new Error("Download der Datei fehlgeschlagen");
       const bytes = await decryptSnapshot(await r.arrayBuffer(), key, snapshot.iters);
       py.FS.writeFile("/tmp/snapshot.sqlite", bytes);
       let added;
       try { added = py.runPython("app.db.merge_from('/tmp/snapshot.sqlite')"); } finally { try { py.FS.unlink("/tmp/snapshot.sqlite"); } catch (e) {} }
       ls.set(STAMP_LS, snapshot.stamp);
       scheduleSync();
-      window.PT.lastSync = `Last sync added ${added} hands.`;
+      window.PT.lastSync = `Beim letzten Abgleich kamen ${added} Hände dazu.`;
       window.PT.lastError = "";
       return { added };
     };
@@ -184,7 +184,7 @@ def handle(method, url, body):
       snapshot, lastSync: "", lastError: "",
       hasKey: () => !!ls.get(KEY_LS),
       forgetKey: () => { ls.del(KEY_LS); ls.del(STAMP_LS); window.PT.lastSync = ""; },
-      unlock: async (key) => { if (!key) throw new Error("enter the key"); ls.set(KEY_LS, key); ls.del(STAMP_LS); try { return await syncSnapshot(true); } catch (e) { ls.del(KEY_LS); throw e; } },
+      unlock: async (key) => { if (!key) throw new Error("gib den Schlüssel ein"); ls.set(KEY_LS, key); ls.del(STAMP_LS); try { return await syncSnapshot(true); } catch (e) { ls.del(KEY_LS); throw e; } },
       sync: syncSnapshot,
       saveDB: async () => {
         await syncing;
@@ -192,7 +192,7 @@ def handle(method, url, body):
       },
       loadDB: async (buf) => {
         const b = new Uint8Array(buf), magic = "SQLite format 3\u0000";
-        for (let i = 0; i < magic.length; i++) if (b[i] !== magic.charCodeAt(i)) throw new Error("not an SQLite database file");
+        for (let i = 0; i < magic.length; i++) if (b[i] !== magic.charCodeAt(i)) throw new Error("keine SQLite-Datenbankdatei");
         py.runPython("app.db.conn.close()");
         py.FS.writeFile("/data/hands.sqlite", b);
         try { py.FS.unlink("/data/hands.sqlite-journal"); } catch (e) {}
@@ -206,20 +206,20 @@ def handle(method, url, body):
       if (!m) return;
       ls.set(KEY_LS, decodeURIComponent(m[1])); ls.del(STAMP_LS);
       history.replaceState(null, "", location.pathname + location.search);
-      try { const r = await syncSnapshot(true); window.PT.lastSync = `Last sync added ${r.added} hands.`; } catch (e) { window.PT.lastError = "Could not restore hands: " + e.message; if (e.message === "wrong key") ls.del(KEY_LS); }
+      try { const r = await syncSnapshot(true); window.PT.lastSync = `Beim letzten Abgleich kamen ${r.added} Hände dazu.`; } catch (e) { window.PT.lastError = "Hände nicht wiederhergestellt: " + e.message; if (e.message === "falscher Schlüssel") ls.del(KEY_LS); }
       location.reload();
     });
     if (snapshot && ls.get(KEY_LS)) {
-      msg("Restoring your hands…", "");
-      try { await syncSnapshot(false); } catch (e) { console.warn("snapshot", e); window.PT.lastError = "Could not restore hands: " + e.message; if (e.message === "wrong key") ls.del(KEY_LS); }
+      msg("Stelle deine Hände wieder her …", "");
+      try { await syncSnapshot(false); } catch (e) { console.warn("snapshot", e); window.PT.lastError = "Hände nicht wiederhergestellt: " + e.message; if (e.message === "falscher Schlüssel") ls.del(KEY_LS); }
     }
     document.getElementById("pt-boot").remove();
     const s = document.createElement("script"); s.textContent = APP_JS; document.body.appendChild(s);
   } catch (e) {
     console.error(e);
     document.getElementById("pt-boot").classList.add("err");
-    msg("Could not start.", (navigator.onLine === false ? "You are offline. " : "") +
-      "The first launch needs an internet connection to download the Python runtime (about 15 MB). Connect and reload this page. Details: " + (e && e.message || e));
+    msg("Start fehlgeschlagen.", (navigator.onLine === false ? "Du bist offline. " : "") +
+      "Beim ersten Start braucht es Internet, um Python (etwa 15 MB) zu laden. Verbinde dich und lade die Seite neu. Details: " + (e && e.message || e));
   }
 })();
 </script>
@@ -236,7 +236,7 @@ def build():
     boot = BOOT.replace("__PYODIDE__", json.dumps(PYODIDE)).replace("__SRC__", js_json(src)).replace("__APP_JS__", js_json(app_js))
     assert '<script src="/app.js"></script>' in html
     html = html.replace('<script src="/app.js"></script>', boot)
-    html = html.replace("<title>Poker Trainer</title>", "<title>Poker Trainer</title>\n<!-- Single-file build. Open in any modern browser. Hands are stored in the browser; Settings → Save database file to keep a copy. -->")
+    html = html.replace("<title>Poker-Trainer</title>", "<title>Poker-Trainer</title>\n<!-- Single-file build. Open in any modern browser. Hands are stored in the browser; Settings → Save database file to keep a copy. -->")
 
     # lets an open page notice that a newer one has been published
     version = hashlib.sha256(html.encode()).hexdigest()[:12]

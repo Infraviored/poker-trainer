@@ -35,6 +35,7 @@
 
   // ------------------------------------------------------------ render
   function render(st) {
+    if (replay) endReplay();
     S = st;
     $("#handno").textContent = st.hand_no;
     $("#sess-hands").textContent = st.session.hands;
@@ -45,10 +46,17 @@
     $("#stackinfo").classList.toggle("hidden", ss.mode !== "cash");
     if (ss.mode === "cash") {
       $("#stack").textContent = fmt(bb(st.seats[0].stack), 1);
-      $("#buyins").textContent = (ss.buyins > 1 || ss.topups ? `(${ss.buyins} buy-in${ss.buyins > 1 ? "s" : ""}${ss.topups ? `, ${ss.topups} top-up${ss.topups > 1 ? "s" : ""}` : ""})` : "");
+      $("#buyins").textContent = (ss.buyins > 1 || ss.topups ? `(${ss.buyins}× eingekauft${ss.topups ? `, ${ss.topups}× aufgefüllt` : ""})` : "");
       $("#btn-topup").classList.toggle("hidden", !ss.can_topup);
     }
 
+    drawTable(st);
+    renderControls(st);
+  }
+
+  // board, pot and seats: used by the live game and by the replay of a finished hand
+  function drawTable(st) {
+    const styles = st.styles || (S && S.styles);
     // board + pot
     const board = $("#board"); board.innerHTML = "";
     st.board.forEach(c => board.appendChild(cardEl(c)));
@@ -70,7 +78,7 @@
       const ang = Math.PI / 2 + (2 * Math.PI * i) / n;
       const x = 50 + xr * Math.cos(ang), y = 50 + yr * Math.sin(ang);
       const el = document.createElement("div");
-      el.className = "seat" + (n >= 7 ? " compact" : "") + (s.is_hero ? " hero" : "") + (s.folded ? " folded" : "") + (st.over ? " shown" : "") + (st.to_act === i && !st.over ? " toact" : "") + (st.over && st.winners.includes(i) ? " winner" : "");
+      el.className = "seat" + (n >= 7 ? " compact" : "") + (s.is_hero ? " hero" : "") + (s.folded ? " folded" : "") + (st.over || st.replay ? " shown" : "") + (st.to_act === i && !st.over ? " toact" : "") + (st.over && st.winners.includes(i) ? " winner" : "");
       if (!phone) { el.style.left = x + "%"; el.style.top = y + "%"; }
       if (scale < 1) el.style.transform = `translate(-50%,-50%) scale(${scale.toFixed(2)})`;
       const net = st.over ? (s.won - s.invested) : null;
@@ -78,7 +86,7 @@
         <span class="pos ${i === st.button ? "btn" : ""}">${i === st.button ? "D · " : ""}${s.position}</span>
         ${net !== null && net !== 0 ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
         <div class="name">${s.name}</div>
-        <div class="style">${st.styles && st.styles[s.style] ? st.styles[s.style].label : s.style}</div>
+        <div class="style">${styles && styles[s.style] ? styles[s.style].label : ""}</div>
         <div class="stack">${fmt(bb(s.stack), 1)} bb${s.allin && !st.over ? " · ALL-IN" : ""}</div>
         <div class="cards"></div>
         <div class="handname">${s.hand_name || ""}</div></div>`;
@@ -95,7 +103,9 @@
         wrap.appendChild(b);
       }
     });
+  }
 
+  function renderControls(st) {
     // actions
     const legal = st.legal;
     const over = st.over;
@@ -103,12 +113,11 @@
     $("#btn-check").disabled = over || !legal;
     $("#btn-raise").disabled = over || !legal || !legal.raise;
     $("#btn-next").classList.toggle("hidden", !over);
-    updateSaveButtons();
     ["#btn-fold", "#btn-check", "#btn-raise"].forEach(id => $(id).classList.toggle("hidden", over));
     $("#sizing").style.visibility = (over || !legal || !legal.raise) ? "hidden" : "visible";
     if (legal && !over) {
-      $("#btn-check").innerHTML = legal.call ? `Call ${fmt(bb(legal.call_amount), 1)} <kbd>C</kbd>` : `Check <kbd>C</kbd>`;
-      $("#btn-fold").innerHTML = legal.call ? `Fold <kbd>F</kbd>` : `Fold <kbd>F</kbd>`;
+      $("#btn-check").innerHTML = legal.call ? `Mitgehen ${fmt(bb(legal.call_amount), 1)} <kbd>C</kbd>` : `Checken <kbd>C</kbd>`;
+      $("#btn-fold").innerHTML = "Passen <kbd>F</kbd>";
       if (legal.raise) setupSizing(legal);
     }
 
@@ -118,8 +127,10 @@
       const r = st.result;
       const hero = r.seats[0];
       const winners = r.winners.map(i => r.seats[i]);
-      const how = winners.map(w => `${w.name}${w.hand_name ? " · " + w.hand_name : ""}`).join(", ");
-      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Showdown: " : ""}${how} gewinn${winners.length > 1 ? "en" : "t"}</div><div class="tap mobile-only">Antippen für Rückblick ↓</div>`;
+      const names = winners.map(w => w.name).join(" und ");
+      const verb = winners.length > 1 ? "gewinnen" : winners[0].idx === 0 ? "gewinnst" : "gewinnt";
+      const hands = winners.map(w => w.hand_name).filter(Boolean);
+      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Aufgedeckt: " : ""}${names} ${verb}${st.showdown && hands.length ? ` (${[...new Set(hands)].join(", ")})` : ""}</div><div class="tap mobile-only">Antippen für Rückblick ↓</div>`;
       banner.classList.remove("hidden");
     } else banner.classList.add("hidden");
 
@@ -140,22 +151,26 @@
     if (st.hand_no !== lastLogged.hand) {
       $("#log").innerHTML = ""; lastLogged = { hand: st.hand_no, n: 0, street: null };
       (st.notices || []).forEach(t => logLine(`<span class="notice">${esc(t)}</span>`));
-      logLine(`<span class="st">— Hand #${st.hand_no} · you are ${st.seats[0].position} · ${(st.seats[0].cards || []).map(c => (c[0] === "T" ? "10" : c[0]) + SUIT[c[1]]).join(" ")}${st.session.mode === "cash" ? ` · stack ${fmt(bb(st.seats[0].stack), 1)} bb` : ""} —</span>`);
+      logLine(`<span class="st">— Runde #${st.hand_no} · du sitzt ${st.seats[0].position} · ${(st.seats[0].cards || []).map(c => (c[0] === "T" ? "10" : c[0]) + SUIT[c[1]]).join(" ")}${st.session.mode === "cash" ? ` · Stapel ${fmt(bb(st.seats[0].stack), 1)} bb` : ""} —</span>`);
     }
     const acts = st.last_actions.filter(a => a.n >= lastLogged.n);
     acts.forEach(a => {
-      if (a.street !== lastLogged.street && a.n > 0 && a.street !== "preflop") { logLine(`<span class="st">${a.street.toUpperCase()}: ${st.board.slice(0, a.street === "flop" ? 3 : a.street === "turn" ? 4 : 5).join(" ")}</span>`); }
+      if (a.street !== lastLogged.street && a.n > 0 && a.street !== "preflop") { logLine(`<span class="st">${STREET[a.street]}: ${show(st.board.slice(0, a.street === "flop" ? 3 : a.street === "turn" ? 4 : 5)).join(" ")}</span>`); }
       lastLogged.street = a.street;
       if (a.forced) { lastLogged.n = a.n + 1; return; }
-      const who = a.seat === 0 ? "<b>You</b>" : a.name;
-      let txt = a.type;
-      if (a.type === "call") txt = `calls ${fmt(bb(a.amount), 1)}`;
-      else if (a.type === "bet") txt = `bets ${fmt(bb(a.to), 1)}`;
-      else if (a.type === "raise") txt = `raises to ${fmt(bb(a.to), 1)}`;
-      else if (a.type === "fold") txt = "folds"; else if (a.type === "check") txt = "checks";
-      logLine(`${who} ${txt}`);
+      const me = a.seat === 0;
+      logLine(`${me ? "<b>Du</b>" : esc(a.name)} ${actText(a, me, bb(a.amount), bb(a.to))}`);
       lastLogged.n = a.n + 1;
     });
+  }
+
+  function actText(a, me, amount, to) {
+    if (a.type === "call") return `${me ? "gehst" : "geht"} mit (${fmt(amount, 1)})`;
+    if (a.type === "bet") return `setzt ${fmt(to, 1)}`;
+    if (a.type === "raise") return `${me ? "erhöhst" : "erhöht"} auf ${fmt(to, 1)}`;
+    if (a.type === "fold") return "passt";
+    if (a.type === "check") return me ? "checkst" : "checkt";
+    return `setzt den ${a.type === "sb" ? "Small" : "Big"} Blind (${fmt(amount, 1)})`;
   }
 
   // ------------------------------------------------------------ sizing
@@ -182,7 +197,7 @@
       sizingBB = toFor(0.66);
     } else {
       const cb = bb(S.current_bet);
-      presets = [["2.2x", cb * 2.2], ["2.7x", cb * 2.7], ["Pot", toFor(1)], ["1.5 pot", toFor(1.5)], ["All-in", hi]];
+      presets = [["2.2x", cb * 2.2], ["2.7x", cb * 2.7], ["Pot", toFor(1)], ["1,5 Pot", toFor(1.5)], ["All-in", hi]];
       sizingBB = cb * 2.7;
     }
     presets = presets.map(([k, v]) => [k, clampSize(v, lo, hi)]);
@@ -200,7 +215,7 @@
     sizingBB = clampSize(v, lo, hi);
     $("#slider").value = sizingBB; $("#amount").value = sizingBB;
     $("#raise-amt").textContent = fmt(sizingBB, 1) + " bb";
-    $("#btn-raise").firstChild.textContent = (S.current_bet === 0 ? "Bet " : "Raise to ");
+    $("#btn-raise").firstChild.textContent = (S.current_bet === 0 ? "Setzen " : "Erhöhen auf ");
     [...$("#presets").children].forEach((b, i) => b.classList.toggle("on", Math.abs(presets[i][1] - sizingBB) < 0.01));
   }
   $("#slider").oninput = (e) => setSize(parseFloat(e.target.value));
@@ -208,7 +223,7 @@
 
   // ------------------------------------------------------------ actions
   async function act(kind, to) {
-    if (busy || !S || S.over || !S.legal) return;
+    if (replay || busy || !S || S.over || !S.legal) return;
     busy = true;
     logStack.push({ html: $("#log").innerHTML, at: { ...lastLogged } });
     try { render(await api("/api/act", { action: kind, to: Math.round((to || 0) * S.bb) })); } finally { busy = false; }
@@ -216,63 +231,108 @@
   const fold = () => act("fold");
   const check = () => act(S && S.legal && S.legal.call ? "call" : "check");
   const raise = () => act("raise", sizingBB);
-  // ------------------------------------------------------------ remembered hands, to paste into an AI chat
-  const SAVED_KEY = "pt_saved_hands";
-  let saved = [], copied = false;
-  try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || []; } catch (e) { saved = []; }
-  const storeSaved = () => { try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* kept for this visit only */ } };
-  const savedIndex = (id) => saved.findIndex(h => h.nr === id);
-  let reviewId = null;
-  function updateSaveButtons() {
-    const over = !!(S && S.over);
-    $("#btn-save").classList.toggle("hidden", !over || !S.hand_id);
-    $("#btn-save").textContent = savedIndex(S && S.hand_id) < 0 ? "Merken" : "Gemerkt ✓";
-    const rs = $("#rv-save"); if (rs) rs.textContent = savedIndex(reviewId) < 0 ? "Merken" : "Gemerkt ✓";
-    $("#btn-copy").disabled = !saved.length;
-    $("#btn-copy").textContent = copied ? `Kopiert ✓` : saved.length ? `Gemerkte Hände kopieren (${saved.length})` : "Kopieren: erst eine Hand merken";
-  }
+  // ------------------------------------------------------------ one finished hand: explain, replay, copy
+  const handCache = {};  // id -> /api/hand/<id> (analysis and replay frames included)
+  const forgetHands = () => Object.keys(handCache).forEach(k => delete handCache[k]);
+  const loadHand = async (id) => {
+    if (handCache[id]) return handCache[id];
+    const h = await api("/api/hand/" + id);
+    if (!h.error) handCache[id] = h;
+    return h;
+  };
+  const show = (cards) => (cards || []).map(x => (x[0] === "T" ? "10" : x[0]) + (SUIT[x[1]] || x[1]));
+  const pct = (v) => (v === null ? "–" : v + " %");
+  const chanceRows = (s) => s.chance === null ? [["Gewinnchance", "Alle Gegner hatten schon aufgegeben"]]
+    : [["Gewinnchance (geschätzt)", pct(s.chance)], ["Gegen ihre echten Karten (hinterher gesehen)", pct(s.chance_real)]];
+
   function handForAI(id, h) {
     const raw = h.raw, chips = (x) => Math.round(x / raw.bb * 10) / 10;
-    const show = (ints) => cardsFromInts(ints).map(c => (c[0] === "T" ? "10" : c[0]) + SUIT[c[1]]);
     const hero = raw.seats.find(s => s.is_hero);
-    const actions = {};
-    raw.actions.forEach(a => {
-      const s = raw.seats[a.seat];
-      const amount = a.type === "call" ? ` ${chips(a.amount)}` : a.to && (a.type === "bet" || a.type === "raise") ? ` auf ${chips(a.to)}` : a.forced && a.amount ? ` ${chips(a.amount)}` : "";
-      (actions[a.street] = actions[a.street] || []).push(`${s.is_hero ? "Ich" : s.name} (${s.position}) ${a.forced ? "Blind" : a.type}${amount}`);
-    });
     return {
-      nr: id,
+      runde: id,
       meine_position: hero.position,
-      meine_karten: show(hero.cards),
-      tischkarten: show(raw.board),
-      nicht_mehr_ausgeteilt: raw.runout && raw.runout.length ? show(raw.runout) : undefined,
-      spieler: raw.seats.map(s => ({ name: s.is_hero ? "Ich" : s.name, position: s.position, karten: show(s.cards), blatt: s.hand_name || undefined, gefoldet: s.folded, ergebnis_bb: chips(s.net) })),
-      verlauf: actions,
-      bewertung_des_trainers: (h.review.decisions || []).map(d => ({ phase: d.street, meine_aktion: d.chosen, urteil: WORD[d.verdict], warum: d.simple ? d.simple.why : d.text, besser: (d.simple && d.simple.best) || undefined, zahlen: d.simple ? Object.fromEntries(d.simple.facts) : undefined })),
+      meine_karten: show(cardsFromInts(hero.cards)),
+      tischkarten: show(cardsFromInts(raw.board)),
+      nicht_mehr_ausgeteilt: raw.runout && raw.runout.length ? show(cardsFromInts(raw.runout)) : undefined,
+      spieler: raw.seats.map(s => ({ name: s.name, position: s.position, karten: show(cardsFromInts(s.cards)), blatt: s.hand_name || undefined, gepasst: s.folded, ergebnis_bb: chips(s.net) })),
+      phasen: h.analysis.streets.map(s => ({
+        phase: s.label, tisch: show(s.board), ausgeteilt: s.dealt, nach_meinem_ausstieg: s.after_exit, verlauf: s.actions, mein_blatt: s.made,
+        gewinnchance_geschaetzt: s.chance === null ? undefined : pct(s.chance), gewinnchance_mit_echten_karten: s.chance === null ? undefined : pct(s.chance_real),
+        meine_zuege: h.review.decisions.filter(d => d.street === s.street).map(d => ({ aktion: ACT[d.chosen], urteil: WORD[d.verdict], warum: d.simple.why, erklaerung: d.simple.explain, besser: d.simple.best || undefined, zahlen: Object.fromEntries(d.simple.facts) })),
+      })),
+      ende: h.analysis.end,
+      fazit: h.analysis.takeaway,
     };
   }
-  async function toggleSave(id) {
-    if (!id) return;
-    const i = savedIndex(id);
-    if (i >= 0) saved.splice(i, 1);
-    else saved.push(handForAI(id, await api("/api/hand/" + id)));
-    copied = false; storeSaved(); updateSaveButtons();
+  function analysisHTML(h) {
+    const streets = h.analysis.streets.map(s => {
+      const tags = (s.dealt ? "" : '<span class="tagx">nicht mehr ausgeteilt</span>') + (s.after_exit ? '<span class="tagx">nach deinem Ausstieg</span>' : "");
+      return `<section class="street${s.after_exit || !s.dealt ? " after" : ""}"><h3>${s.label} ${s.board.length ? mini(s.board) : ""} ${tags}</h3>
+        ${s.actions.length ? `<div class="actlog">${s.actions.map(a => `<div>${esc(a)}</div>`).join("")}</div>` : ""}
+        <p class="made">${s.after_exit || !s.dealt ? "Du hättest gehabt" : "Du hattest"}: <b>${esc(s.made)}</b></p>
+        ${factsHTML(chanceRows(s))}
+        ${h.review.decisions.filter(d => d.street === s.street).map(decisionHTML).join("")}</section>`;
+    }).join("");
+    return `<p class="muted">Die geschätzte Chance beruht nur auf dem, was die Gegner bis dahin getan haben. „Hinterher gesehen“ rechnet mit ihren echten Karten; die kanntest du beim Spielen nicht.</p>
+      ${streets}<section class="street"><h3>Ende</h3><p>${esc(h.analysis.end)}</p><h3>Was du mitnimmst</h3><div class="summary">${esc(h.analysis.takeaway)}</div></section>`;
   }
-  async function copySaved() {
-    if (copied) {  // second tap: start a fresh list
-      if (confirm(`Gemerkte Hände (${saved.length}) aus der Liste löschen?`)) { saved = []; storeSaved(); }
-      copied = false; updateSaveButtons(); return;
+  async function explainHand(id, btn) {
+    const box = $("#rv-analysis"), list = $("#rv-list");
+    if (box.innerHTML) {  // second tap closes it again
+      const open = box.classList.toggle("hidden");
+      list.classList.toggle("hidden", !open); btn.textContent = open ? "Alles erklären" : "Kurz zeigen";
+      return;
     }
-    if (!await toClipboard(JSON.stringify({ frage: "Erkläre mir diese Texas-Hold'em-Hände in einfachen Worten: Was war gut, was schlecht, was wäre besser gewesen? Alle Beträge in Big Blinds. Die Gegnerkarten habe ich erst nach der Hand gesehen.", haende: saved }, null, 1))) return;
-    copied = true; updateSaveButtons();
+    btn.disabled = true; btn.textContent = "Rechne …";
+    const h = await loadHand(id);
+    btn.disabled = false;
+    if (h.error) { btn.textContent = "Alles erklären"; return; }
+    box.innerHTML = analysisHTML(h); list.classList.add("hidden"); btn.textContent = "Kurz zeigen";
   }
+  async function copyHand(id, btn) {
+    const h = await loadHand(id);
+    if (h.error) return;
+    const data = { frage: "Erkläre mir diese Texas-Hold'em-Runde auf Deutsch in einfachen Worten, Phase für Phase: Was war gut, was schlecht, was wäre besser gewesen und was lerne ich daraus? Alle Beträge in Big Blinds. Die Gegnerkarten habe ich erst nach der Hand gesehen.", ...handForAI(id, h) };
+    if (await toClipboard(JSON.stringify(data, null, 1))) btn.textContent = "Kopiert ✓";
+  }
+
+  let replay = null;  // { frames, i, y } while a finished hand is being shown; the live state S stays untouched
+  const frameState = () => replay.frames[replay.i].state;
+  function showFrame() {
+    $("#rp-caption").textContent = `Runde #${replay.id} · ${replay.i + 1}/${replay.frames.length} · ${replay.frames[replay.i].caption}`;
+    $("#rp-back").disabled = replay.i === 0;
+    $("#rp-fwd").disabled = $("#rp-end").disabled = replay.i === replay.frames.length - 1;
+    drawTable(frameState());
+  }
+  function stepReplay(d) { replay.i = Math.max(0, Math.min(replay.frames.length - 1, replay.i + d)); showFrame(); }
+  async function watchHand(id) {
+    const h = await loadHand(id);
+    if (h.error || busy) return;
+    clearTimeout(autoTimer);
+    replay = { id, i: 0, y: window.scrollY, frames: h.replay.map(f => ({ caption: f.caption, state: { ...f.state, replay: true } })) };
+    document.body.classList.add("replay");
+    $("#replaybar").classList.remove("hidden");
+    showFrame();
+    window.scrollTo(0, 0);
+  }
+  function endReplay() {
+    const y = replay.y;
+    replay = null;
+    document.body.classList.remove("replay");
+    $("#replaybar").classList.add("hidden");
+    drawTable(S);
+    window.scrollTo(0, y);
+    if (S.over && $("#autodeal").checked) autoTimer = setTimeout(next, parseInt($("#delay").value || "0", 10));
+  }
+  $("#rp-back").onclick = () => stepReplay(-1); $("#rp-fwd").onclick = () => stepReplay(1);
+  $("#rp-end").onclick = () => stepReplay(1e9); $("#rp-leave").onclick = () => endReplay();
+
   async function toClipboard(text) {
     try { await navigator.clipboard.writeText(text); }
     catch (e) {
       const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
       const ok = document.execCommand("copy"); t.remove();
-      if (!ok) { alert("Kopieren hat der Browser nicht erlaubt."); return false; }
+      if (!ok) { alert("Der Browser hat das Kopieren nicht erlaubt."); return false; }
     }
     return true;
   }
@@ -285,10 +345,9 @@
       bewertet: { phase: STREET[c.street], meine_aktion: ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, zahlen: Object.fromEntries(c.facts || []) },
       verlauf: [...$("#log").children].map(l => l.textContent),
     };
-    if (S.over && S.hand_id) data.ganze_hand = handForAI(S.hand_id, await api("/api/hand/" + S.hand_id));
+    if (S.over && S.hand_id) data.ganze_hand = handForAI(S.hand_id, await loadHand(S.hand_id));
     if (await toClipboard(JSON.stringify(data, null, 1))) btn.textContent = "Kopiert ✓";
   }
-  $("#btn-save").onclick = () => { if (S && S.over) toggleSave(S.hand_id); }; $("#btn-copy").onclick = copySaved;
 
   // a tab left open keeps running the old page: offer a reload once a newer one is published
   async function checkVersion() {
@@ -304,7 +363,7 @@
     } catch (e) { /* offline: keep playing */ }
   }
   async function undo() {
-    if (busy || !S || !S.can_undo) return;
+    if (replay || busy || !S || !S.can_undo) return;
     clearTimeout(autoTimer);
     busy = true;
     try { const st = await api("/api/undo", {}); if (!st.error) { const l = logStack.pop(); if (l) { $("#log").innerHTML = l.html; lastLogged = l.at; } render(st); } } finally { busy = false; }
@@ -312,12 +371,12 @@
   async function next() {
     checkVersion();
     clearTimeout(autoTimer);
-    if (busy || !S || !S.over) return;
+    if (replay || busy || !S || !S.over) return;
     busy = true;
     try { render(await api("/api/next", {})); } finally { busy = false; }
   }
   async function topup() {
-    if (busy || !S || !S.over || !S.session.can_topup) return;
+    if (replay || busy || !S || !S.over || !S.session.can_topup) return;
     busy = true;
     try { const st = await api("/api/topup", {}); (st.notices || []).forEach(t => logLine(`<span class="notice">${esc(t)}</span>`)); render(st); } finally { busy = false; }
   }
@@ -327,6 +386,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") { if (e.key === "Enter") { e.target.blur(); raise(); } return; }
     const k = e.key.toLowerCase();
+    if (replay) { if (k === "arrowleft") stepReplay(-1); else if (k === "arrowright" || k === " ") { e.preventDefault(); stepReplay(1); } else if (k === "escape") endReplay(); return; }
     if (k === "f") fold();
     else if (k === "c") check();
     else if (k === "r" || k === "enter") raise();
@@ -360,7 +420,7 @@
 
   // ------------------------------------------------------------ instant verdict
   const WORD = { ok: "Gut", note: "Okay", minor: "Geht besser", major: "Fehler" };
-  const ACT = { fold: "Fold", check: "Check", call: "Call", raise: "Raise" };
+  const ACT = { fold: "Passen", check: "Checken", call: "Mitgehen", raise: "Erhöhen" };
   const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
   let coachOpen = false;
   const factsHTML = (f) => `<table class="facts">${f.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
@@ -377,59 +437,62 @@
   }
 
   // ------------------------------------------------------------ review
+  const summaryText = (n) => n ? `${n} grobe${n === 1 ? "r" : ""} Fehler` : "Keine groben Fehler";
   function decisionHTML(d) {
     const s = d.simple;
     if (!s) return `<div class="dec ${d.verdict}"><b>${STREET[d.street]}</b>: ${esc(d.text)}</div>`;
-    const math = d.math && d.math.length ? `<div class="math">${d.math.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : "";
     return `<div class="dec ${d.verdict}">
       <div class="top"><span><b>${STREET[d.street]}</b> ${d.board ? mini(d.board.split(" ")) : ""}</span><span>${ACT[d.chosen]}</span></div>
       <div class="choice"><span class="badge ${d.verdict}">${WORD[d.verdict]}</span> ${esc(s.why)}</div>
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
-      <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
+      <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}</details></div>`;
   }
   function renderReview(rv, handId, extra, cards, board, rest) {
     const net = rv.net_bb;
-    reviewId = handId;
     $("#tab-review").innerHTML = `
       <div class="rv-head"><span class="hand">${rv.hand} <span class="muted">${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700">${sign(net)} bb</span></div>
-      <div class="rv-cards">${mini(cards)}${(board && board.length) || (rest && rest.length) ? `<span class="muted">Tisch</span>${mini(board)}${rest && rest.length ? `<span class="rest">${mini(rest)}</span>` : ""}` : ""}${handId ? '<button id="rv-save" class="mini">Merken</button>' : ""}</div>
-      <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${rv.summary}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
-      ${extra || ""}
-      ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}
+      <div class="rv-cards">${mini(cards)}${(board && board.length) || (rest && rest.length) ? `<span class="muted">Tisch</span>${mini(board)}${rest && rest.length ? `<span class="rest">${mini(rest)}</span>` : ""}` : ""}</div>
+      ${handId ? '<div class="rv-buttons"><button id="rv-explain">Alles erklären</button><button id="rv-watch">Runde ansehen</button><button id="rv-copy">Runde kopieren</button></div>' : ""}
+      <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${summaryText(rv.n_mistakes)}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
+      <div id="rv-analysis"></div>
+      <div id="rv-list">${extra || ""}
+      ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}</div>
       `;
-    if (handId) $("#rv-save").onclick = () => toggleSave(handId);
-    updateSaveButtons();
+    if (!handId) return;
+    $("#rv-explain").onclick = (e) => explainHand(handId, e.currentTarget);
+    $("#rv-watch").onclick = () => watchHand(handId);
+    $("#rv-copy").onclick = (e) => copyHand(handId, e.currentTarget);
   }
 
   // ------------------------------------------------------------ stats
-  const LABELS = { vpip: "VPIP %", pfr: "PFR %", three_bet: "3-bet %", fold_to_3bet: "Fold to 3-bet %", ats: "Steal %", cbet: "Flop c-bet %", fold_to_cbet: "Fold to c-bet %", af: "Aggression", wtsd: "WTSD %", wsd: "W$SD %", wwsf: "WWSF %", bb_per_100: "bb / 100", mistakes_per_100: "Mistakes / 100" };
+  const LABELS = { vpip: "Hände gespielt (VPIP) %", pfr: "Vor dem Flop erhöht (PFR) %", three_bet: "Nachgesteigert (3-Bet) %", fold_to_3bet: "Nach Nachsteigern gepasst %", ats: "Blinds angegriffen %", cbet: "Flop weitergesetzt (C-Bet) %", fold_to_cbet: "Gegen C-Bet gepasst %", af: "Aggressivität", wtsd: "Bis zum Aufdecken %", wsd: "Beim Aufdecken gewonnen %", wwsf: "Nach Flop gewonnen %", bb_per_100: "bb je 100 Hände" };
   async function loadStats() {
     if (!statsDirty && $("#tab-stats").innerHTML) return;
     const s = await api("/api/stats");
     statsDirty = false;
-    if (!s.hands) { $("#tab-stats").innerHTML = '<p class="muted">No hands yet.</p>'; return; }
+    if (!s.hands) { $("#tab-stats").innerHTML = '<p class="muted">Noch keine Hände.</p>'; return; }
     const T = s.targets || {};
     const TARGETS = Object.fromEntries(Object.entries(T).filter(([k, v]) => Array.isArray(v)).map(([k, v]) => [k, `${v[0]}–${v[1]}`]));
     const tiles = ["bb_per_100", "vpip", "pfr", "three_bet", "fold_to_3bet", "ats", "cbet", "fold_to_cbet", "af", "wtsd", "wsd", "wwsf"].map(k =>
-      `<div class="tile"><div class="k">${LABELS[k]}</div><div class="v ${k === "bb_per_100" ? (s[k] >= 0 ? "num pos" : "num neg") : ""}">${s[k] === null || s[k] === undefined ? "–" : s[k]}</div><div class="t">${TARGETS[k] ? "target " + TARGETS[k] : `${s.hands} hands`}</div></div>`).join("");
-    const leaks = s.leaks.map(l => `<div class="leak ${l.level}">${l.stat ? `<b>${l.stat} ${l.value}</b> <span class="muted">(target ${l.target})</span><br>` : ""}${l.text}</div>`).join("");
+      `<div class="tile"><div class="k">${LABELS[k]}</div><div class="v ${k === "bb_per_100" ? (s[k] >= 0 ? "num pos" : "num neg") : ""}">${s[k] === null || s[k] === undefined ? "–" : s[k]}</div><div class="t">${TARGETS[k] ? "Ziel " + TARGETS[k] : `${s.hands} Hände`}</div></div>`).join("");
+    const leaks = s.leaks.map(l => `<div class="leak ${l.level}">${l.stat ? `<b>${l.stat} ${l.value}</b> <span class="muted">(Ziel ${l.target})</span><br>` : ""}${l.text}</div>`).join("");
     const pos = Object.entries(s.positions).map(([p, v]) => `<tr><td>${p}</td><td>${v.hands}</td><td>${v.vpip}</td><td>${v.pfr}</td><td class="num ${v.net_bb >= 0 ? "pos" : "neg"}">${sign(v.net_bb)}</td><td>${v.bb_per_100}</td></tr>`).join("");
-    const mistakes = s.top_mistakes.length ? s.top_mistakes.map(([t, c]) => `<tr><td>${t}</td><td>${c}</td></tr>`).join("") : "<tr><td class='muted'>none</td><td></td></tr>";
+    const mistakes = s.top_mistakes.length ? s.top_mistakes.map(([t, c]) => `<tr><td>${t}</td><td>${c}</td></tr>`).join("") : "<tr><td class='muted'>keine</td><td></td></tr>";
     const hands = (arr) => arr.map(([h, n, net]) => `<tr><td>${h}</td><td>${n}</td><td class="num ${net >= 0 ? "pos" : "neg"}">${sign(net)}</td></tr>`).join("");
     $("#tab-stats").innerHTML = `
-      <h3>${s.hands} hands · ${sign(s.net_bb)} bb · ${s.mistakes_per_100} mistakes/100 · targets: ${T.label || ""}</h3>
+      <h3>${s.hands} Hände · ${sign(s.net_bb)} bb · ${s.mistakes_per_100} Fehler je 100 · Zielwerte: ${T.label || ""}</h3>
       ${chartSVG(s.cumulative)}
-      ${s.coach ? `<h3>Coach: how a good player exploits you</h3><div class="coach"><div class="prof">You play like: <b>${esc(s.coach.profile)}</b></div>
+      ${s.coach ? `<h3>Trainer: So nutzt dich ein guter Spieler aus</h3><div class="coach"><div class="prof">Du spielst wie: <b>${esc(s.coach.profile)}</b></div>
         ${s.coach.vs_you.map(t => `<div class="vs">${esc(t)}</div>`).join("")}
-        ${s.coach.fixes.length ? `<div class="fixh">Fixes, in order</div>${s.coach.fixes.map((t, i) => `<div class="fix"><b>${i + 1}.</b> ${esc(t)}</div>`).join("")}` : ""}</div>` : ""}
-      <h3>Leaks</h3>${leaks}
-      <h3>Key stats</h3><div class="grid">${tiles}</div>
-      <h3>By position</h3><table class="t"><tr><th>Pos</th><th>Hands</th><th>VPIP</th><th>PFR</th><th>Net bb</th><th>bb/100</th></tr>${pos}</table>
-      <h3>Most common mistakes</h3><table class="t"><tr><th>Type</th><th>Count</th></tr>${mistakes}</table>
+        ${s.coach.fixes.length ? `<div class="fixh">Das solltest du ändern, in dieser Reihenfolge</div>${s.coach.fixes.map((t, i) => `<div class="fix"><b>${i + 1}.</b> ${esc(t)}</div>`).join("")}` : ""}</div>` : ""}
+      <h3>Schwachstellen</h3>${leaks}
+      <h3>Kennzahlen</h3><div class="grid">${tiles}</div>
+      <h3>Nach Sitzplatz</h3><table class="t"><tr><th>Platz</th><th>Hände</th><th>gespielt %</th><th>erhöht %</th><th>bb</th><th>je 100</th></tr>${pos}</table>
+      <h3>Häufigste Fehler</h3><table class="t"><tr><th>Fehler</th><th>Anzahl</th></tr>${mistakes}</table>
       <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:12px">
-        <div><h3>Best hands</h3><table class="t"><tr><th>Hand</th><th>#</th><th>Net</th></tr>${hands(s.best_hands)}</table></div>
-        <div><h3>Worst hands</h3><table class="t"><tr><th>Hand</th><th>#</th><th>Net</th></tr>${hands(s.worst_hands)}</table></div>
-      </div>`;
+        <div><h3>Beste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.best_hands)}</table></div>
+        <div><h3>Schlechteste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.worst_hands)}</table></div>
+      </div><p class="muted" style="font-size:12px">s = gleiche Farbe, o = verschiedene Farben, T = Zehn, J = Bube, Q = Dame.</p>`;
   }
   function chartSVG(cum) {
     if (!cum || cum.length < 2) return "";
@@ -445,42 +508,43 @@
   // ------------------------------------------------------------ history
   async function loadHistory() {
     const hs = await api("/api/hands?limit=200");
-    if (!hs.length) { $("#tab-history").innerHTML = '<p class="muted">No hands yet.</p>'; return; }
-    $("#tab-history").innerHTML = `<div class="hrow" style="cursor:default;color:var(--muted);font-size:11px"><span>#</span><span>Hand</span><span>Review</span><span style="text-align:right">Net bb</span><span></span></div>` +
-      hs.map(h => `<div class="hrow" data-id="${h.id}"><span class="muted">${h.id}</span><span>${mini(h.hero_cards.split(" "))}</span><span><span class="pos">${h.hero_position}</span> <span class="sum">${h.summary}</span></span><span class="num ${h.net_bb >= 0 ? "pos" : "neg"}" style="text-align:right">${sign(h.net_bb)}</span><span class="dot ${h.mistakes ? "bad" : ""}"></span></div>`).join("");
+    if (!hs.length) { $("#tab-history").innerHTML = '<p class="muted">Noch keine Hände.</p>'; return; }
+    $("#tab-history").innerHTML = `<div class="hrow" style="cursor:default;color:var(--muted);font-size:11px"><span>#</span><span>Hand</span><span>Bewertung</span><span style="text-align:right">bb</span><span></span></div>` +
+      hs.map(h => `<div class="hrow" data-id="${h.id}"><span class="muted">${h.id}</span><span>${mini(h.hero_cards.split(" "))}</span><span><span class="pos">${h.hero_position}</span> <span class="sum">${summaryText(h.mistakes)}</span></span><span class="num ${h.net_bb >= 0 ? "pos" : "neg"}" style="text-align:right">${sign(h.net_bb)}</span><span class="dot ${h.mistakes ? "bad" : ""}"></span></div>`).join("");
     document.querySelectorAll("#tab-history .hrow[data-id]").forEach(r => r.onclick = () => openHand(parseInt(r.dataset.id, 10)));
   }
   async function openHand(id) {
-    const h = await api("/api/hand/" + id);
+    const h = await loadHand(id);
+    if (h.error) return;
     const raw = h.raw;
     const board = cardsFromInts(raw.board);
     let log = "", street = null;
     raw.actions.forEach(a => {
-      if (a.street !== street) { street = a.street; const nb = street === "flop" ? 3 : street === "turn" ? 4 : street === "river" ? 5 : 0; log += `<div class="st">${street.toUpperCase()}${nb ? " " + board.slice(0, nb).join(" ") : ""}</div>`; }
+      if (a.street !== street) { street = a.street; const nb = street === "flop" ? 3 : street === "turn" ? 4 : street === "river" ? 5 : 0; log += `<div class="st">${STREET[street]} ${show(board.slice(0, nb)).join(" ")}</div>`; }
       const seat = raw.seats[a.seat];
-      const who = seat.is_hero ? `<span class="me">You</span>` : seat.name;
-      const amt = a.type === "call" ? ` ${fmt(a.amount / raw.bb, 1)}` : (a.type === "bet" || a.type === "raise") ? ` to ${fmt(a.to / raw.bb, 1)}` : (a.forced ? ` ${fmt(a.amount / raw.bb, 1)}` : "");
-      log += `<div>${who} (${seat.position}) ${a.type}${amt}</div>`;
+      const who = seat.is_hero ? `<span class="me">Du</span>` : esc(seat.name);
+      log += `<div>${who} (${seat.position}) ${actText(a, seat.is_hero, a.amount / raw.bb, a.to / raw.bb)}</div>`;
     });
-    const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>You</b>" : s.name} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">folded</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
-    const extra = `<table class="t"><tr><th>Seat</th><th>Cards</th><th>Result</th><th>Net</th></tr>${seats}</table><div class="actlog">${log}</div><h3>Decisions</h3>`;
+    const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>Du</b>" : esc(s.name)} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">gepasst</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
+    const extra = `<table class="t"><tr><th>Spieler</th><th>Karten</th><th>Blatt</th><th>bb</th></tr>${seats}</table><div class="actlog">${log}</div><h3>Deine Züge</h3>`;
     renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board, cardsFromInts(raw.runout || []));
     showTab("review");
+    if (window.matchMedia("(max-width:600px)").matches) $("#panel").scrollIntoView();
   }
 
   // ------------------------------------------------------------ my hands (single-file build: encrypted snapshot of the owner's hands)
   function myHandsHTML() {
     const PT = window.PT || {}, snap = PT.snapshot;
     if (!snap) return "";
-    const status = PT.hasKey && PT.hasKey() ? `<div>Key saved on this device. ${PT.lastSync ? esc(PT.lastSync) : "Synced."}</div><div class="set" style="margin-top:6px"><button id="mh-sync" class="mini">Sync again</button><button id="mh-forget" class="mini">Forget key on this device</button></div>`
-      : `<div>Enter the owner's key to pull them into this browser (merged with whatever is here).</div><div class="set" style="margin-top:6px"><input type="text" id="mh-key" placeholder="key" autocomplete="off" style="width:200px;font:inherit;background:#0f1218;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px"><button id="mh-unlock" class="mini">Unlock</button></div>`;
-    return `<div>Snapshot published with this page: <b>${snap.hands} hands</b>, built ${esc((snap.built || "").slice(0, 16).replace("T", " "))}.</div>${status}${PT.lastError ? `<div style="color:var(--major);margin-top:4px">${esc(PT.lastError)}</div>` : ""}`;
+    const status = PT.hasKey && PT.hasKey() ? `<div>Schlüssel ist auf diesem Gerät gespeichert. ${PT.lastSync ? esc(PT.lastSync) : "Abgeglichen."}</div><div class="set" style="margin-top:6px"><button id="mh-sync" class="mini">Noch einmal abgleichen</button><button id="mh-forget" class="mini">Schlüssel auf diesem Gerät vergessen</button></div>`
+      : `<div>Mit dem Schlüssel des Besitzers holst du sie in diesen Browser (sie kommen zu den vorhandenen dazu).</div><div class="set" style="margin-top:6px"><input type="text" id="mh-key" placeholder="Schlüssel" autocomplete="off" style="width:200px;font:inherit;background:#0f1218;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px"><button id="mh-unlock" class="mini">Öffnen</button></div>`;
+    return `<div>Mit dieser Seite veröffentlicht: <b>${snap.hands} Hände</b>, Stand ${esc((snap.built || "").slice(0, 16).replace("T", " "))}.</div>${status}${PT.lastError ? `<div style="color:var(--major);margin-top:4px">${esc(PT.lastError)}</div>` : ""}`;
   }
   function wireMyHands() {
     const PT = window.PT || {};
-    const refresh = async () => { statsDirty = true; render(await api("/api/state")); renderSettings(); };
-    const un = $("#mh-unlock"); if (un) un.onclick = async () => { un.disabled = true; try { const r = await PT.unlock($("#mh-key").value.trim()); logLine(`<span class="notice">Merged ${r.added} of your hands from the snapshot.</span>`); } catch (e) { PT.lastError = e.message; } await refresh(); };
-    const sy = $("#mh-sync"); if (sy) sy.onclick = async () => { sy.disabled = true; try { const r = await PT.sync(true); logLine(`<span class="notice">Sync: ${r.added} hands added.</span>`); } catch (e) { PT.lastError = e.message; } await refresh(); };
+    const refresh = async () => { statsDirty = true; forgetHands(); render(await api("/api/state")); renderSettings(); };
+    const un = $("#mh-unlock"); if (un) un.onclick = async () => { un.disabled = true; try { const r = await PT.unlock($("#mh-key").value.trim()); logLine(`<span class="notice">${r.added} deiner Hände übernommen.</span>`); } catch (e) { PT.lastError = e.message; } await refresh(); };
+    const sy = $("#mh-sync"); if (sy) sy.onclick = async () => { sy.disabled = true; try { const r = await PT.sync(true); logLine(`<span class="notice">Abgleich: ${r.added} Hände dazugekommen.</span>`); } catch (e) { PT.lastError = e.message; } await refresh(); };
     const fg = $("#mh-forget"); if (fg) fg.onclick = async () => { PT.forgetKey(); await refresh(); };
   }
 
@@ -495,36 +559,36 @@
     for (let i = 1; i < cfg.players; i++) {
       const b = botCfg(i), d = defaults[b.style] || {}, tuned = Object.keys(b.params || {}).length;
       const sliders = knobs.map(k => { const v = b.params && b.params[k.key] !== undefined ? b.params[k.key] : d[k.key]; return `<div class="knob" title="${esc(k.hint)}"><label>${k.label}</label><input type="range" data-seat="${i}" data-key="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" value="${v}"><span class="kv">${fmtKnob(v)}</span></div>`; }).join("");
-      bots.push(`<div class="set"><label>Seat ${i}</label><select class="bot" data-seat="${i}">${opt(b.style)}</select><button class="mini knobtoggle" data-seat="${i}">${openKnobs[i] ? "▾" : "▸"} tune${tuned ? " •" : ""}</button><span class="muted" style="font-size:11px">${esc(styles[b.style].desc.split(":")[0].split(".")[0])}</span></div>
-        ${openKnobs[i] ? `<div class="knobs" data-seat="${i}">${sliders}<button class="mini knobreset" data-seat="${i}">reset to ${styles[b.style].label} defaults</button></div>` : ""}`);
+      bots.push(`<div class="set"><label>Platz ${i}</label><select class="bot" data-seat="${i}">${opt(b.style)}</select><button class="mini knobtoggle" data-seat="${i}">${openKnobs[i] ? "▾" : "▸"} Feinheiten${tuned ? " •" : ""}</button><span class="muted" style="font-size:11px">${esc(styles[b.style].desc.split(":")[0].split(".")[0])}</span></div>
+        ${openKnobs[i] ? `<div class="knobs" data-seat="${i}">${sliders}<button class="mini knobreset" data-seat="${i}">zurück auf ${styles[b.style].label}</button></div>` : ""}`);
     }
     const presetBtns = Object.entries(tpresets).map(([k, p]) => `<button class="mini tpreset" data-k="${k}" title="${esc(p.desc || "")}">${esc(p.label)}</button>`).join("");
-    const guide = `<details class="guide"><summary>Player types: what they do and how to beat them</summary>${Object.entries(styles).map(([k, v]) => `<div class="gt"><b>${esc(v.label)}</b> · ${esc(v.desc)}<div class="ex">How to beat them: ${esc(v.exploit)}</div></div>`).join("")}</details>`;
+    const guide = `<details class="guide"><summary>Spielertypen: was sie tun und wie du sie schlägst</summary>${Object.entries(styles).map(([k, v]) => `<div class="gt"><b>${esc(v.label)}</b> · ${esc(v.desc)}<div class="ex">So schlägst du ihn: ${esc(v.exploit)}</div></div>`).join("")}</details>`;
     $("#tab-settings").innerHTML = `
-      <h3>Table</h3>
-      <div class="set"><label>Players</label><select id="cfg-players">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === cfg.players ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-      <div class="set"><label>Mode</label><select id="cfg-mode" style="width:auto">
-        <option value="practice" ${cfg.mode === "practice" ? "selected" : ""}>Practice – everyone restarts at full stack each hand</option>
-        <option value="cash" ${cfg.mode === "cash" ? "selected" : ""}>Cash game – stacks carry over, rebuy when busted</option></select></div>
-      <div class="set"><label>${cfg.mode === "cash" ? "Buy-in (bb)" : "Stack (bb)"}</label><input type="number" id="cfg-stack" value="${cfg.stack_bb}" min="10" max="500"></div>
-      ${cfg.mode === "cash" ? '<p class="muted" style="font-size:12px;margin:-4px 0 10px">Your stack carries from hand to hand. Bust → automatic rebuy. Below buy-in between hands → <b>Top up</b> (T). Bots rebuy when under 20 bb.</p>' : ""}
-      <div class="set"><label>Reveal all cards at end</label><input type="checkbox" id="cfg-reveal" ${cfg.reveal_all ? "checked" : ""}></div>
-      <h3>Opponents</h3>
+      <h3>Tisch</h3>
+      <div class="set"><label>Spieler</label><select id="cfg-players">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === cfg.players ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="set"><label>Modus</label><select id="cfg-mode" style="width:auto">
+        <option value="practice" ${cfg.mode === "practice" ? "selected" : ""}>Üben – jede Hand mit vollem Stapel</option>
+        <option value="cash" ${cfg.mode === "cash" ? "selected" : ""}>Cashgame – Stapel bleibt, bei Pleite neu</option></select></div>
+      <div class="set"><label>${cfg.mode === "cash" ? "Einkauf (bb)" : "Stapel (bb)"}</label><input type="number" id="cfg-stack" value="${cfg.stack_bb}" min="10" max="500"></div>
+      ${cfg.mode === "cash" ? '<p class="muted" style="font-size:12px;margin:-4px 0 10px">Dein Stapel bleibt von Hand zu Hand. Pleite → du kaufst automatisch neu ein. Zwischen zwei Händen kannst du <b>auffüllen</b>. Gegner kaufen unter 20 bb nach.</p>' : ""}
+      <div class="set"><label>Am Ende alle Karten zeigen</label><input type="checkbox" id="cfg-reveal" ${cfg.reveal_all ? "checked" : ""}></div>
+      <h3>Gegner</h3>
       <div class="presets-row">${presetBtns}</div>
       <div id="bots">${bots.join("")}</div>
-      <p class="muted" style="font-size:12px">"tune" opens sliders for that seat: make a station that never folds, a student who 3-bets everything, a fish who bluffs rivers. The dot marks a tuned seat.</p>
+      <p class="muted" style="font-size:12px">„Feinheiten“ öffnet Regler für diesen Platz. Der Punkt markiert einen veränderten Gegner.</p>
       ${guide}
-      <h3>What the table has noticed about you</h3>
+      <h3>Was der Tisch über dich gemerkt hat</h3>
       <div class="read">${(S.read && S.read.labels ? S.read.labels : []).map(t => `<div>· ${esc(t)}</div>`).join("")}
-        ${S.read && S.read.hands >= 8 ? `<div class="muted" style="margin-top:4px">${S.read.hands} hands watched · VPIP ${Math.round(S.read.vpip * 100)}% · PFR ${Math.round(S.read.pfr * 100)}% · 3-bet ${Math.round(S.read.three_bet * 100)}% · fold to c-bet ${Math.round(S.read.fold_cbet * 100)}% · WTSD ${Math.round(S.read.wtsd * 100)}%</div>` : ""}</div>
-      <p class="muted" style="font-size:12px">Bots adapt: they bluff a folder more, value-bet a caller thinner, defend wider against a frequent 3-bettor, and call down a maniac lighter. They also read each other. Resets with a new table.</p>
-      <button id="cfg-apply">Start new table</button>
-      ${window.PT_STANDALONE && window.PT.snapshot ? `<h3>My hands (owner only)</h3><div class="read" id="myhands">${myHandsHTML()}</div>` : ""}
-      ${S.lan_urls && S.lan_urls.length ? `<h3>Play on your phone</h3><p class="muted" style="font-size:12px">Same Wi-Fi: open ${S.lan_urls.map(u => `<b style="color:var(--text)">${esc(u)}</b>`).join(" or ")} in the phone's browser. Same table, same hand database as here.</p>` : ""}
-      <h3>Data</h3>
-      <div class="set"><button id="cfg-export">Export all hands (JSON)</button><button id="cfg-clear" class="danger">Delete all stored hands</button></div>
-      ${window.PT_STANDALONE ? `<p class="muted" style="font-size:12px">Single-file build: hands are stored ${window.PT.persistent ? "in this browser's storage (same file in the same browser → same hands)" : "<b>only until this tab closes</b> (browser storage unavailable here)"}. Save the database file to keep a copy or move it to another computer.</p>
-      <div class="set"><button id="cfg-savedb">Save database file</button><button id="cfg-loaddb">Load database file…</button><input type="file" id="cfg-loadfile" accept=".sqlite,.sqlite3,.db" class="hidden"></div>` : ""}`;
+        ${S.read && S.read.hands >= 8 ? `<div class="muted" style="margin-top:4px">${S.read.hands} Hände beobachtet · gespielt ${Math.round(S.read.vpip * 100)}% · erhöht ${Math.round(S.read.pfr * 100)}% · nachgesteigert ${Math.round(S.read.three_bet * 100)}% · auf dem Flop gepasst ${Math.round(S.read.fold_cbet * 100)}% · bis zum Aufdecken ${Math.round(S.read.wtsd * 100)}%</div>` : ""}</div>
+      <p class="muted" style="font-size:12px">Die Gegner passen sich an: Wer oft passt, wird öfter geblufft, wer oft mitgeht, bekommt mehr Einsätze. An einem neuen Tisch beginnt das von vorn.</p>
+      <button id="cfg-apply">Neuen Tisch starten</button>
+      ${window.PT_STANDALONE && window.PT.snapshot ? `<h3>Meine Hände (nur Besitzer)</h3><div class="read" id="myhands">${myHandsHTML()}</div>` : ""}
+      ${S.lan_urls && S.lan_urls.length ? `<h3>Am Handy spielen</h3><p class="muted" style="font-size:12px">Im selben WLAN ${S.lan_urls.map(u => `<b style="color:var(--text)">${esc(u)}</b>`).join(" oder ")} im Browser des Handys öffnen. Gleicher Tisch, gleiche Hände wie hier.</p>` : ""}
+      <h3>Daten</h3>
+      <div class="set"><button id="cfg-export">Alle Hände als Datei speichern (JSON)</button><button id="cfg-clear" class="danger">Alle gespeicherten Hände löschen</button></div>
+      ${window.PT_STANDALONE ? `<p class="muted" style="font-size:12px">Deine Hände liegen ${window.PT.persistent ? "im Speicher dieses Browsers" : "<b>nur bis zum Schließen dieses Tabs</b> (der Browser-Speicher ist hier nicht verfügbar)"}. Mit der Datenbankdatei kannst du sie sichern oder auf ein anderes Gerät mitnehmen.</p>
+      <div class="set"><button id="cfg-savedb">Datenbankdatei speichern</button><button id="cfg-loaddb">Datenbankdatei laden …</button><input type="file" id="cfg-loadfile" accept=".sqlite,.sqlite3,.db" class="hidden"></div>` : ""}`;
     $("#cfg-players").onchange = () => { const n = parseInt($("#cfg-players").value, 10); S.cfg = { ...S.cfg, players: n }; renderSettings(); };
     const setBot = (i, b) => { const list = [...S.cfg.bots]; while (list.length < i) list.push({ style: "tag", params: {} }); list[i - 1] = b; S.cfg = { ...S.cfg, bots: list }; };
     document.querySelectorAll("#bots select.bot").forEach(sel => sel.onchange = () => { setBot(+sel.dataset.seat, { style: sel.value, params: {} }); renderSettings(); });
@@ -538,7 +602,7 @@
       const body = { players, stack_bb: parseInt($("#cfg-stack").value, 10), mode: $("#cfg-mode").value, reveal_all: $("#cfg-reveal").checked, bots: Array.from({ length: players - 1 }, (_, j) => botCfg(j + 1)) };
       render(await api("/api/new_table", body)); showTab("review");
     };
-    $("#cfg-clear").onclick = async () => { if (confirm("Delete ALL stored hands? This cannot be undone.")) { await api("/api/clear", {}); statsDirty = true; render(await api("/api/state")); } };
+    $("#cfg-clear").onclick = async () => { if (confirm("Wirklich ALLE gespeicherten Hände löschen? Das lässt sich nicht rückgängig machen.")) { await api("/api/clear", {}); forgetHands(); statsDirty = true; render(await api("/api/state")); } };
     $("#cfg-export").onclick = async () => { const r = await fetch("/api/export"); download(await r.blob(), "poker_hands.json"); };
     if (window.PT_STANDALONE) {
       $("#cfg-savedb").onclick = async () => download(await window.PT.saveDB(), "poker_hands.sqlite");
@@ -546,14 +610,14 @@
       wireMyHands();
       $("#cfg-loadfile").onchange = async (e) => {
         const f = e.target.files[0]; e.target.value = "";
-        if (!f || !confirm(`Replace the current hand database with "${f.name}"? Current hands are lost unless you saved them first.`)) return;
-        try { await window.PT.loadDB(await f.arrayBuffer()); statsDirty = true; const st = await api("/api/state"); render(st); renderSettings(); logLine(`<span class="notice">Loaded ${esc(f.name)}: ${st.session.total_hands} hands. New table started.</span>`); }
-        catch (err) { alert("Could not load: " + err.message); }
+        if (!f || !confirm(`Die gespeicherten Hände durch „${f.name}“ ersetzen? Ohne vorheriges Speichern gehen die jetzigen verloren.`)) return;
+        try { await window.PT.loadDB(await f.arrayBuffer()); forgetHands(); statsDirty = true; const st = await api("/api/state"); render(st); renderSettings(); logLine(`<span class="notice">${esc(f.name)} geladen: ${st.session.total_hands} Hände. Neuer Tisch gestartet.</span>`); }
+        catch (err) { alert("Laden fehlgeschlagen: " + err.message); }
       };
     }
   }
 
   // ------------------------------------------------------------ boot
-  window.addEventListener("resize", () => S && render(S));
+  window.addEventListener("resize", () => S && drawTable(replay ? frameState() : S));
   api("/api/state").then(render);
 })();

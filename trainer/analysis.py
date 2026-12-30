@@ -372,22 +372,37 @@ def aggregate(records_with_reviews):
     stats["targets"] = TARGETS_FULL if stats["table_size"] >= 7 else TARGETS_6MAX
     stats["leaks"] = find_leaks(stats, stats["targets"])
     stats["coach"] = coach(stats, stats["targets"])
+    merged = Counter()  # internal keys (also those of older versions) become German only for display
+    for t, num in stats["top_mistakes"]:
+        merged[tag_de(t)] += num
+    stats["top_mistakes"] = merged.most_common()
     return stats
+
+
+TAG_DE = {"too loose": "zu locker gespielt", "too tight": "zu vorsichtig weggelegt", "limp": "nur mitgegangen statt erhöht",
+          "passive": "zu brav", "bad fold": "zu früh aufgegeben", "bad call": "zu teuer mitgegangen", "bluff": "Bluff gegen zu viele",
+          "thin raise": "mit mittlerer Hand erhöht", "missed value": "nicht gesetzt, obwohl vorne", "overbet": "zu viel gesetzt"}
+
+
+def tag_de(tag):
+    return TAG_DE.get(tag, "sonstiger Fehler")
 
 
 def profile(s):
     """One-line read of what kind of player the stats describe."""
     v, p, af, w = s["vpip"], s["pfr"], s["af"], s["wtsd"]
     if v is None or s["hands"] < 30:
-        return "not enough hands yet"
+        return "noch zu wenige Hände"
     p = p or 0
-    loose = "loose" if v > 30 else "tight" if v < 18 else "medium-range"
+    loose = "loose" if v > 30 else "tight" if v < 18 else "medium"
     pre = "passive" if p < 0.55 * v else "aggressive"
     post = "passive" if (af or 0) < 1.5 else "very aggressive" if (af or 0) > 3.5 else "aggressive"
-    sd = ", calls down a lot" if (w or 0) > 32 else ", gives up before showdown" if w is not None and w < 20 else ""
-    kind = {("loose", "passive"): "fish-type preflop", ("loose", "aggressive"): "LAG", ("tight", "aggressive"): "TAG",
-            ("tight", "passive"): "rock / OMC", ("medium-range", "aggressive"): "solid TAG", ("medium-range", "passive"): "passive regular"}[(loose, pre)]
-    return f"{kind}: {loose} and {pre} preflop ({v:.0f}/{p:.0f}), {post} after the flop (AF {af}){sd}"
+    sd = ", gehst oft bis zum Aufdecken mit" if (w or 0) > 32 else ", gibst oft vor dem Aufdecken auf" if w is not None and w < 20 else ""
+    kind = {("loose", "passive"): "Fisch (viele Hände, meist nur mitgehen)", ("loose", "aggressive"): "Druckmacher (viele Hände, oft erhöhen)",
+            ("tight", "aggressive"): "Solide (wenige Hände, oft erhöhen)", ("tight", "passive"): "Fels (wenige Hände, wenig Erhöhen)",
+            ("medium", "aggressive"): "Ordentlicher Spieler", ("medium", "passive"): "Vorsichtiger Mitgeher"}[(loose, pre)]
+    post_de = {"passive": "zurückhaltend", "aggressive": "aktiv", "very aggressive": "sehr aggressiv"}[post]
+    return f"{kind}: {v:.0f}% der Hände gespielt, {p:.0f}% davon erhöht; nach dem Flop {post_de}{sd}"
 
 
 def coach(s, T=None):
@@ -397,7 +412,7 @@ def coach(s, T=None):
     vs, fix = [], []
     n = s["hands"]
     if n < 30:
-        return {"profile": profile(s), "vs_you": [f"Only {n} hands: play 30+ for a read, 300+ for stable numbers."], "fixes": []}
+        return {"profile": profile(s), "vs_you": [f"Erst {n} Hände: ab 30 gibt es eine Einschätzung, ab 300 werden die Zahlen verlässlich."], "fixes": []}
     tags = dict(s.get("top_mistakes", []))
     v, p, tb, f3, fcb, af, w, wsd, cb, ats = (s[k] for k in ("vpip", "pfr", "three_bet", "fold_to_3bet", "fold_to_cbet", "af", "wtsd", "wsd", "cbet", "ats"))
 
@@ -405,62 +420,63 @@ def coach(s, T=None):
         return T[key]
 
     if v is not None and v > band("vpip")[1]:
-        vs.append(f"You play {v:.0f}% of hands (target {band('vpip')[0]}-{band('vpip')[1]}): your range is weak, so they 3-bet you wider, value-bet you thinner and fold less to your bets.")
-        fix.append(f"Preflop discipline: follow the chart from early position; {tags.get('too loose', 0)} decisions were flagged 'too loose'. Every hand you fold preflop that the chart folds is money kept.")
+        vs.append(f"Du spielst {v:.0f}% aller Hände (Ziel {band('vpip')[0]}-{band('vpip')[1]}). Darunter sind viele schwache, deshalb setzen die Gegner öfter gegen dich und geben seltener auf.")
+        fix.append(f"Spiel vor dem Flop weniger Hände, vor allem in früher Position. {tags.get('too loose', 0)} Züge waren zu locker. Jede schwache Hand, die du weglegst, spart Geld.")
     elif v is not None and v < band("vpip")[0]:
-        vs.append(f"You play only {v:.0f}% of hands: they steal your blinds freely and fold to your raises (you only have it when you bet).")
-        fix.append("Open the chart range from CO/BTN/SB; defend the big blind vs small opens with suited and connected hands.")
+        vs.append(f"Du spielst nur {v:.0f}% der Hände: Die Gegner klauen deine Blinds und passen, wenn du erhöhst (du hast dann ja immer etwas).")
+        fix.append("Erhöhe in den letzten Positionen (CO, BTN, SB) mit mehr Händen und verteidige den Big Blind gegen kleine Erhöhungen.")
     if v is not None and p is not None and v - p > T["gap"]:
-        vs.append(f"VPIP-PFR gap of {v - p:.0f} points: you call and limp a lot, so they iso-raise your limps, c-bet, and take the pot while you are out of position with a capped range.")
-        fix.append(f"Raise or fold, don't limp ({tags.get('limp', 0)} limps flagged). If a hand is worth playing, it is worth raising; if it can't stand a raise, fold it.")
+        vs.append(f"Du gehst oft nur mit ({v - p:.0f} Punkte Abstand zwischen gespielt und erhöht). Gegner erhöhen dann, setzen auf dem Flop nach und holen sich den Pot.")
+        fix.append(f"Erhöhen oder passen, nicht nur mitgehen ({tags.get('limp', 0)} Mal passiert). Wenn die Hand das Spielen wert ist, ist sie auch eine Erhöhung wert.")
     if tb is not None and s["three_bet_opp"] >= 15:
         if tb > band("three_bet")[1]:
-            vs.append(f"You 3-bet {tb:.0f}% of the time: they stop folding, flat you with position, and 4-bet you light. Your 3-bets are not respected.")
-            fix.append("Cut 3-bets to value (JJ+/AQs+/AK) plus a few suited-ace bluffs; flat the rest in position.")
+            vs.append(f"Du steigerst in {tb:.0f}% der Fälle nach. Die Gegner nehmen das nicht mehr ernst und halten dagegen.")
+            fix.append("Steigere nur noch mit starken Händen nach (ab Buben-Paar, Ass-Dame gleiche Farbe, Ass-König), ab und zu mit einem kleinen Ass gleicher Farbe.")
         elif tb < band("three_bet")[0]:
-            vs.append(f"You 3-bet only {tb:.0f}%: they open wide into you and fold whenever you do 3-bet, so you never get paid.")
-            fix.append("Add 3-bets: JJ+/AQs+ for value, A5s-A2s and suited broadways as bluffs against late-position opens.")
+            vs.append(f"Du steigerst nur in {tb:.0f}% der Fälle nach: Gegner erhöhen sorglos und passen, sobald du doch nachsteigerst.")
+            fix.append("Steigere öfter nach: mit starken Händen, und als Bluff mit kleinen Assen gleicher Farbe gegen späte Erhöhungen.")
     if f3 is not None and s["faced_3bet"] >= 10:
         if f3 < band("fold_to_3bet")[0]:
-            vs.append(f"You fold to 3-bets only {f3:.0f}%: they 3-bet you for value with a wide range and c-bet, because you will call out of position with hands that miss.")
-            fix.append("Vs a 3-bet: fold the bottom of your opening range, call with pairs/suited broadways in position, 4-bet QQ+/AK. Stop calling 3-bets with weak offsuit hands.")
+            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du nur in {f3:.0f}% der Fälle. Du gehst also mit Händen mit, die oft nichts treffen.")
+            fix.append("Gegen Nachsteigern: schwache Hände weglegen, mit Paaren und hohen Karten gleicher Farbe mitgehen, mit Damen-Paar oder besser noch einmal erhöhen.")
         elif f3 > band("fold_to_3bet")[1]:
-            vs.append(f"You fold to 3-bets {f3:.0f}%: they 3-bet you with anything and print money preflop.")
-            fix.append("Continue vs 3-bets with more of your opening range: call with 77+/suited broadways/suited connectors, 4-bet TT+/AQs+.")
+            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du in {f3:.0f}% der Fälle: Gegner können das mit allem tun und gewinnen.")
+            fix.append("Gib seltener auf: mit Paaren ab 7, hohen Karten gleicher Farbe und Nachbarkarten gleicher Farbe mitgehen.")
     if fcb is not None and s["fcb_opp"] >= 15:
         if fcb > band("fold_to_cbet")[1]:
-            vs.append(f"You fold to flop c-bets {fcb:.0f}%: they c-bet you with 100% of their range and never need a hand.")
-            fix.append("Defend vs c-bets with any pair, any draw, two overcards on dry boards; check-raise some strong hands and draws.")
+            vs.append(f"Du passt auf dem Flop in {fcb:.0f}% der Fälle, wenn der Erhöher weitersetzt: Er braucht dafür gar keine Hand.")
+            fix.append("Geh auf dem Flop mit jedem Paar und jedem halben Blatt mit, manchmal auch mit zwei hohen Karten.")
         elif fcb < band("fold_to_cbet")[0]:
-            vs.append(f"You fold to c-bets only {fcb:.0f}%: they barrel turn and river for value and give up bluffing, so your calls lose.")
-            fix.append("Fold low pairs and no-equity hands to c-bets on boards that hit the raiser; call with real pairs and draws.")
+            vs.append(f"Du passt auf dem Flop nur in {fcb:.0f}% der Fälle: Gegner bluffen nicht mehr und setzen nur noch Gutes, deine Aufrufe verlieren.")
+            fix.append("Leg kleine Paare und Nieten weg, wenn der Flop zum Erhöher passt; geh mit echten Paaren und halben Blättern mit.")
     if af is not None and s["saw_flop"] >= 20:
         if af < band("af")[0]:
-            vs.append(f"Aggression factor {af}: you call much more than you bet or raise, so they value-bet thin and bluff freely; your strong hands win small pots.")
-            fix.append("Bet your good hands: top pair+ gets three streets vs stations; raise draws and strong hands instead of calling.")
+            vs.append(f"Aggressivität {af}: Du gehst viel öfter mit, als du setzt oder erhöhst. Deine starken Hände gewinnen dadurch nur kleine Pötte.")
+            fix.append("Setze deine guten Hände selbst: ab dem höchsten Paar in jeder Runde; erhöhe mit starken Händen, statt nur mitzugehen.")
         elif af > band("af")[1]:
-            vs.append(f"Aggression factor {af}: you bet and raise so much they slow-play and call you down light; you pay off traps.")
-            fix.append("Give up more often on turns and rivers without equity; check back medium hands for pot control.")
+            vs.append(f"Aggressivität {af}: Du setzt und erhöhst so viel, dass Gegner dir Fallen stellen.")
+            fix.append("Gib auf Turn und River öfter auf, wenn du nichts hast; checke mit mittleren Händen, damit der Pot klein bleibt.")
     if w is not None and s["saw_flop"] >= 20:
         if w > band("wtsd")[1]:
-            vs.append(f"You go to showdown {w:.0f}% of the time you see a flop (target {band('wtsd')[0]}-{band('wtsd')[1]}): nobody needs to bluff you. They bet second pair for value and you pay it.")
-            fix.append(f"Fold more on the turn and river when a passive player bets big: a bet from a fish or OMC is almost never a bluff ({tags.get('bad call', 0)} bad calls flagged).")
+            vs.append(f"Nach dem Flop gehst du in {w:.0f}% der Fälle bis zum Aufdecken (Ziel {band('wtsd')[0]}-{band('wtsd')[1]}): Gegner müssen dich nicht bluffen, du bezahlst auch so.")
+            fix.append(f"Passe auf Turn und River öfter, wenn ein ruhiger Spieler groß setzt: Fisch und Opa bluffen fast nie ({tags.get('bad call', 0)} Mal zu teuer mitgegangen).")
         elif w < band("wtsd")[0]:
-            vs.append(f"You reach showdown only {w:.0f}%: they barrel you off your hands because you give up.")
-            fix.append("Call down more with top pair and strong draws when the bet sizes are small; bluffs are cheaper against you than they should be.")
+            vs.append(f"Du kommst nur in {w:.0f}% der Fälle bis zum Aufdecken: Gegner vertreiben dich durch Weitersetzen.")
+            fix.append("Geh bei kleinen Einsätzen öfter mit, wenn du das höchste Paar oder ein gutes halbes Blatt hast.")
     if wsd is not None and s["saw_flop"] >= 20 and wsd < band("wsd")[0]:
-        vs.append(f"When you get to showdown you win only {wsd:.0f}%: you call with hands that are beaten.")
-        fix.append("Before calling a river bet ask what worse hands bet like this; vs passive players, fold one-pair hands to big bets.")
+        vs.append(f"Beim Aufdecken gewinnst du nur in {wsd:.0f}% der Fälle: Du gehst mit geschlagenen Händen mit.")
+        fix.append("Frag dich vor dem Mitgehen auf dem River: Welche schlechtere Hand würde so setzen? Gegen ruhige Spieler ein einzelnes Paar bei großem Einsatz weglegen.")
     if cb is not None and s["cbet_opp"] >= 15 and cb > band("cbet")[1]:
-        vs.append(f"You c-bet {cb:.0f}% of flops: students float and check-raise you, stations just call; your c-bet bluffs burn money multiway.")
-        fix.append("Check some flops as the raiser: multiway, on wet boards that miss you, and out of position.")
+        vs.append(f"Du setzt nach deiner Erhöhung auf {cb:.0f}% der Flops weiter: Gegen mehrere Gegner verbrennt das Geld.")
+        fix.append("Checke manche Flops: bei mehreren Gegnern, wenn der Tisch nicht zu dir passt, oder wenn du zuerst dran bist.")
     if ats is not None and s["ats_opp"] >= 15 and ats < band("ats")[0]:
-        vs.append(f"You steal only {ats:.0f}% from CO/BTN/SB: the blinds are free money for the table.")
-        fix.append("Raise any two decent cards on the button when folded to, especially vs nits and OMCs in the blinds.")
+        vs.append(f"Du holst dir die Blinds nur in {ats:.0f}% der Gelegenheiten (CO, BTN, SB).")
+        fix.append("Haben alle gepasst, erhöhe am Button mit allen halbwegs brauchbaren Karten, besonders gegen Fels und Opa.")
     if not vs:
-        vs.append("No big statistical hole: a good player would play straightforward poker against you and wait for mistakes in individual hands.")
+        vs.append("Keine große Lücke in den Zahlen: Ein guter Spieler würde normal spielen und auf einzelne Fehler warten.")
     if not fix:
-        fix.append("Work on single-hand mistakes in the reviews: the most common tags are " + ", ".join(f"{k} ({c})" for k, c in s.get("top_mistakes", [])[:3]) + ".")
+        common = ", ".join(f"{tag_de(k)} ({c})" for k, c in s.get("top_mistakes", [])[:3])
+        fix.append("Arbeite an einzelnen Fehlern im Rückblick" + (f". Am häufigsten: {common}." if common else "."))
     return {"profile": profile(s), "vs_you": vs, "fixes": fix}
 
 
@@ -468,12 +484,12 @@ def coach(s, T=None):
 TARGETS_6MAX = {
     "vpip": (20, 30), "pfr": (15, 24), "gap": 8, "three_bet": (5, 12), "fold_to_3bet": (40, 65),
     "ats": (33, 55), "cbet": (45, 80), "fold_to_cbet": (35, 60), "af": (1.5, 4), "wtsd": (22, 34),
-    "wsd": (48, 60), "wwsf": (42, 50), "label": "6-max",
+    "wsd": (48, 60), "wwsf": (42, 50), "label": "6er-Tisch",
 }
 TARGETS_FULL = {
     "vpip": (15, 24), "pfr": (11, 19), "gap": 7, "three_bet": (4, 10), "fold_to_3bet": (45, 70),
     "ats": (28, 50), "cbet": (45, 80), "fold_to_cbet": (35, 60), "af": (1.5, 4), "wtsd": (22, 32),
-    "wsd": (48, 60), "wwsf": (40, 48), "label": "full ring (7-8)",
+    "wsd": (48, 60), "wwsf": (40, 48), "label": "voller Tisch (7–8)",
 }
 
 
@@ -482,7 +498,7 @@ def find_leaks(s, T=None):
     leaks = []
     n = s["hands"]
     if n < 30:
-        return [{"level": "info", "text": f"Only {n} hands. Leak detection needs 30+ (stats stabilise after ~300)."}]
+        return [{"level": "info", "text": f"Erst {n} Hände. Schwachstellen erkennt das Programm ab 30 (verlässlich ab etwa 300)."}]
 
     def chk(key, opp, min_opp, name, low_msg, high_msg):
         val = s[key]
@@ -494,29 +510,29 @@ def find_leaks(s, T=None):
         elif val > hi:
             leaks.append({"level": "leak", "stat": name, "value": val, "target": f"{lo}-{hi}", "text": high_msg})
 
-    chk("vpip", n, 30, "VPIP", "Too tight preflop: you fold too many playable hands.",
-        "Too loose preflop: you enter too many pots with weak hands.")
-    chk("pfr", n, 30, "PFR", "Not raising enough preflop: raise instead of calling.",
-        "Raising too many hands preflop.")
+    chk("vpip", n, 30, "Hände gespielt", "Vor dem Flop zu vorsichtig: Du legst zu viele spielbare Hände weg.",
+        "Vor dem Flop zu locker: Du spielst zu oft schwache Hände.")
+    chk("pfr", n, 30, "Vor dem Flop erhöht", "Du erhöhst zu selten: lieber erhöhen als nur mitgehen.",
+        "Du erhöhst vor dem Flop zu oft.")
     if s["vpip"] is not None and s["pfr"] is not None and s["vpip"] - s["pfr"] > T["gap"]:
-        leaks.append({"level": "leak", "stat": "VPIP-PFR gap", "value": round(s["vpip"] - s["pfr"], 1),
-                      "target": f"<={T['gap']}", "text": "Passive preflop: too much calling/limping relative to raising."})
-    chk("three_bet", s["three_bet_opp"], 15, "3bet", "Rarely 3-betting: add value 3bets (JJ+/AQs+) and bluffs (A5s-A2s).",
-        "3-betting too much.")
-    chk("fold_to_3bet", s["faced_3bet"], 10, "Fold to 3bet", "Defending too much vs 3bets.",
-        "Folding too often to 3bets: continue with more of your opening range.")
-    chk("ats", s["ats_opp"], 15, "Steal attempt", "Not stealing enough from CO/BTN/SB when folded to.",
-        "Over-stealing: too wide from late position.")
-    chk("cbet", s["cbet_opp"], 15, "Flop c-bet", "C-betting too little as preflop aggressor.",
-        "C-betting almost always: check some flops.")
-    chk("fold_to_cbet", s["fcb_opp"], 15, "Fold to c-bet", "Calling c-bets too often.",
-        "Folding to c-bets too often: defend with pairs, draws, overcards.")
-    chk("af", s["saw_flop"], 20, "Aggression factor", "Passive postflop: you call much more than you bet/raise.",
-        "Over-aggressive postflop.")
-    chk("wtsd", s["saw_flop"], 20, "WTSD", "Giving up too often after the flop.",
-        "Going to showdown too often: you call down too light.")
-    chk("wsd", s["saw_flop"], 20, "W$SD", "Losing at showdown: calling with too-weak hands.",
-        "Winning too often at showdown may mean you fold too much earlier (fine if WTSD is normal).")
+        leaks.append({"level": "leak", "stat": "Nur mitgegangen", "value": round(s["vpip"] - s["pfr"], 1),
+                      "target": f"<={T['gap']}", "text": "Vor dem Flop zu brav: zu oft nur mitgehen statt erhöhen."})
+    chk("three_bet", s["three_bet_opp"], 15, "Nachgesteigert", "Du steigerst selten nach: tu es mit starken Händen und ab und zu als Bluff.",
+        "Du steigerst zu oft nach.")
+    chk("fold_to_3bet", s["faced_3bet"], 10, "Nach Nachsteigern gepasst", "Du gibst nach Nachsteigern zu selten auf.",
+        "Du gibst nach Nachsteigern zu oft auf.")
+    chk("ats", s["ats_opp"], 15, "Blinds angegriffen", "Du greifst die Blinds in den letzten Positionen zu selten an.",
+        "Du greifst die Blinds zu oft an.")
+    chk("cbet", s["cbet_opp"], 15, "Flop weitergesetzt", "Du setzt nach deiner Erhöhung auf dem Flop zu selten weiter.",
+        "Du setzt fast immer weiter: checke manche Flops.")
+    chk("fold_to_cbet", s["fcb_opp"], 15, "Auf dem Flop gepasst", "Du gehst auf dem Flop zu oft mit.",
+        "Du passt auf dem Flop zu oft: geh mit Paaren und halben Blättern mit.")
+    chk("af", s["saw_flop"], 20, "Aggressivität", "Nach dem Flop zu brav: viel öfter mitgehen als setzen oder erhöhen.",
+        "Nach dem Flop zu aggressiv.")
+    chk("wtsd", s["saw_flop"], 20, "Bis zum Aufdecken", "Du gibst nach dem Flop zu oft auf.",
+        "Du gehst zu oft bis zum Aufdecken mit.")
+    chk("wsd", s["saw_flop"], 20, "Beim Aufdecken gewonnen", "Beim Aufdecken verlierst du oft: Du gehst mit zu schwachen Händen mit.",
+        "Du gewinnst beim Aufdecken sehr oft. Vielleicht gibst du vorher zu oft auf.")
     if not leaks:
-        leaks.append({"level": "ok", "text": "No major statistical leaks detected. Check per-hand reviews for mistakes."})
+        leaks.append({"level": "ok", "text": "Keine groben Schwachstellen. Fehler findest du im Rückblick der einzelnen Hände."})
     return leaks

@@ -2,9 +2,10 @@
 import json
 import random
 
-from .coach import _connects, _effective_pot, estimate_equity, postflop, preflop
+from .coach import _connects, _effective_pot, _why_move, estimate_equity, postflop, preflop
 from .cards import card
-from .server import App
+from .server import App, dispatch
+from .walk import analyze, localize, replay
 
 rng = random.Random(1)
 aa = estimate_equity([card("As"), card("Ah")], [], [(1.0, False, False)], rng, n=2000)
@@ -86,3 +87,50 @@ for _ in range(400):
     assert app.next_hand()["coach"] is None or app.game.over
 app.stats()
 print("ok", len(seen), "street/verdict combinations")
+
+# every reason has to be true for the rank of the hand: a 3-bet with 98s is not "one of the strongest"
+for hand, strongest in (("98s", False), ("A5s", False), ("AA", True), ("AKo", True)):
+    why = " ".join(preflop(hand, bb_call, "raise", "raise", "vs_open", 0, 100, actions=raised)["explain"][:1])
+    assert ("gehört zu den stärksten" in why) == strongest, (hand, why)
+    assert strongest or "keine der stärksten" in why, why
+assert "stark genug, um mehr" not in _why_move("call", "vs_open", 150, "TT")
+assert "triffst du zu selten" not in _why_move("fold", "vs_4bet+", 150, "TT")
+assert "haben deshalb meist Schwächeres" not in _why_move("raise", "limped", 100, "76s")
+# folding with slightly more than the needed chance must not claim the price was too high
+thin = {**d_shove, "to_call": 1000, "pot": 6000, "n_action": 1}
+for hero_cards in (("Ah", "8c"), ("7h", "6h"), ("Ac", "2d"), ("9s", "9h")):
+    o = postflop([card(c) for c in hero_cards], thin, "fold", actions_shove, 100)
+    f = dict(o["facts"])
+    assert not ("Zu teuer" in o["why"] and int(f["Gewinnchance (geschätzt)"][:-1]) > int(f["Nötig zum Mitgehen"][:-1])), o
+
+# finished hands: German names (also for records stored with English ones), analysis and replay
+last = app.db.all_raw()
+for _, rec, rv in last[:60]:
+    for s in rec["seats"]:  # as stored by the English version
+        s["name"] = "You" if s["is_hero"] else "Fish 9"
+        s["hand_name"] = "Two Pair" if s["hand_name"] else None
+    for a in rec["actions"]:
+        a["name"] = rec["seats"][a["seat"]]["name"]
+    loc = localize(rec)
+    frames = replay(rec)
+    an = analyze(rec, rv)
+    text = json.dumps([loc, frames, an], ensure_ascii=False)
+    assert not any(w in text for w in ('"You"', "Fish 9", "Two Pair")), text[:300]
+    assert an["streets"][0]["street"] == "preflop" and an["takeaway"] and an["end"]
+    n_full = len(rec["board"] + rec["runout"])
+    assert len(an["streets"]) == {0: 1, 3: 2, 4: 3, 5: 4}[n_full], (n_full, len(an["streets"]))
+    end = frames[-1]["state"]
+    assert end["over"] and len(end["board"]) == len(rec["board"])
+    assert [s["stack"] for s in end["seats"]] == [s["start_stack"] - s["invested"] + s["won"] for s in rec["seats"]]
+    assert end["pot"] == sum(s["invested"] for s in rec["seats"])
+    for f in frames[:-1]:
+        st = f["state"]
+        assert st["pot"] == sum(s["invested"] for s in st["seats"]) and all(s["stack"] >= 0 for s in st["seats"])
+    hid = app.db.list_hands(1)[0]["id"]
+code, h = dispatch(app, "GET", f"/api/hand/{hid}")
+assert code == 200 and h["analysis"]["streets"] and h["replay"] and h["raw"]["seats"][0]["name"] == "Du"
+st = app.stats()
+assert st["coach"]["vs_you"]
+for w in ("too loose", "too tight", "bad call", "you call", "preflop:", "hands:"):
+    assert w not in json.dumps([st["coach"], st["leaks"], st["top_mistakes"]], ensure_ascii=False).lower(), w
+print("ok review, replay, German texts")
