@@ -3,7 +3,7 @@ import random
 
 from . import coach
 from .bots import HAND_RANK, STYLES
-from .cards import card_str, category, describe, equity, eval7, hand_class, hand_words, num
+from .cards import card_str, category, describe, describe_full, equity, eval7, hand_class, hand_words, num, on_board, percent
 
 STREETS = ["preflop", "flop", "turn", "river"]
 STREET_DE = {"preflop": "Vor dem Flop", "flop": "Flop", "turn": "Turn", "river": "River"}
@@ -50,30 +50,32 @@ def act_text(a, seat, bb):
 
 def _made(hero, board):
     made = category(eval7(hero + board))
-    base = category(eval7(board)) if len(board) == 5 else coach._board_cat(board)
     if made == 0:
         text = "noch nichts, nur deine höchste Karte zählt"
-    elif made > base:
+    elif not on_board(hero, board):
         text = coach.CAT_DE[made]
     else:
         text = f"{coach.CAT_DE[made]}, das aber auf dem Tisch liegt (haben alle)"
     if len(board) < 5:  # cards that would turn it into a straight or better draw hand
-        outs = 0
+        outs, kinds = 0, set()
         for c in set(range(52)) - set(hero) - set(board):
             after = category(eval7(hero + board + [c]))
             if after in (4, 5, 8) and after > made and after > coach._board_cat(board + [c]):
                 outs += 1
+                kinds |= {"eine Straße", "einen Flush"} if after == 8 else {"eine Straße" if after == 4 else "einen Flush"}
         if outs:
-            text += f". {outs} Karten im Stapel würden dir eine Straße oder einen Flush geben"
+            text += f". {outs} Karten im Stapel würden dir {' oder '.join(sorted(kinds, reverse=True))} geben"
     return text
 
 
 def _takeaway(rec, review, hero, folded):
-    worst = next((d for v in ("major", "minor") for d in review["decisions"] if d["verdict"] == v), None)
+    bad = next((l for v in ("major", "minor") if (l := [d for d in review["decisions"] if d["verdict"] == v])), [])
+    worst = max(bad, key=lambda d: d.get("cost_bb", 0), default=None)
     out = []
     if worst:
         best = worst["simple"].get("best")
-        out.append(f"Merk dir aus dieser Runde ({STREET_DE[worst['street']]}): {worst['simple']['why']}"
+        label = f"{STREET_DE[worst['street']]}, dein teuerster Fehler" if len(bad) > 1 else STREET_DE[worst["street"]]
+        out.append(f"Merk dir aus dieser Runde ({label}): {worst['simple']['why']}"
                    + (f" Besser: {best}." if best else ""))
         if hero["net"] > 0:
             out.append("Gewonnen hast du trotzdem, verlass dich aber nicht darauf.")
@@ -113,10 +115,19 @@ def analyze(rec, review):
             seen = [a for a in actions if STREETS.index(a["street"]) <= i]
             gone = {a["seat"] for a in seen if a["type"] == "fold"}
             villains = [s["idx"] for s in seats if s["idx"] != hero["idx"] and s["idx"] not in gone]
-        est = real = None
+        # one chance per situation: where hero acted it is the number of the verdict, never a second estimate
+        mine_here = [d for d in review["decisions"] if d["street"] == street]
+        chances, real = [], None
+        for k, d in enumerate(mine_here):
+            value = d["simple"].get("chance")
+            if value:
+                which = f", dein {k + 1}. Zug" if len(mine_here) > 1 else ""
+                chances.append([f"Gewinnchance (geschätzt){which}", value])
         if villains:
             rng = random.Random(97 * i + sum(mine) * 53 + sum(board))
-            est = round(coach.estimate_equity(mine, board, [coach._range_of(v, seen) for v in villains], rng, n=500) * 100)
+            if not mine_here and n:
+                est = coach.estimate_equity(mine, board, [coach._range_of(v, seen) for v in villains], rng, n=500)
+                chances.append(["Gewinnchance (geschätzt, ohne Zug von dir)", percent(est)])
             real = round(equity(mine, [seats[v]["cards"] for v in villains], board, n=600, rng=rng) * 100)
         if n:
             made = _made(mine, board)
@@ -127,7 +138,7 @@ def analyze(rec, review):
             "street": street, "label": STREET_DE[street], "board": [card_str(c) for c in board],
             "dealt": dealt, "after_exit": after,
             "actions": [act_text(a, seats[a["seat"]], bb) for a in actions if a["street"] == street],
-            "made": made, "opponents": len(villains), "chance": est, "chance_real": real,
+            "made": made, "opponents": len(villains), "chances": chances, "chance_real": real,
         })
 
     end = []
@@ -135,7 +146,7 @@ def analyze(rec, review):
     names = " und ".join(_name(s) for s in winners)
     verb = "gewinnen" if len(winners) > 1 else "gewinnst" if winners[0]["is_hero"] else "gewinnt"
     if rec["showdown"]:
-        shown = describe(winners[0]["hand_value"]) if winners[0].get("hand_value") is not None else ""
+        shown = describe_full(winners[0]["hand_value"]) if winners[0].get("hand_value") is not None else ""
         end.append(f"Aufgedeckt: {names} {verb}" + (f" mit: {shown}." if shown else "."))
     else:
         end.append(f"Alle anderen haben gepasst, {names} {verb} ohne Aufdecken.")
@@ -148,7 +159,7 @@ def analyze(rec, review):
     return {"streets": streets, "end": " ".join(end), "takeaway": _takeaway(rec, review, hero, fold_street is not None)}
 
 
-def replay(rec):
+def replay(rec, review=None):
     """Table states for stepping through the hand, shaped like Game.state(), all cards open."""
     bb = rec["bb"]
     seats = [{"idx": s["idx"], "name": _name(s), "is_hero": s["is_hero"], "position": s["position"],
@@ -189,12 +200,17 @@ def replay(rec):
         if a["forced"]:
             put(a)
     frame("Karten verteilt, Blinds gesetzt")
+    verdicts = iter(review["decisions"] if review else [])
     for a in rec["actions"]:
         if a["forced"]:
             continue
         deal(STREETS.index(a["street"]))
         put(a)
         frame(f"{STREET_DE[a['street']]}: {act_text(a, rec['seats'][a['seat']], bb)}", a["seat"])
+        if rec["seats"][a["seat"]]["is_hero"]:
+            d = next(verdicts, None)
+            if d:
+                frames[-1]["verdict"] = {"verdict": d["verdict"], "why": d["simple"]["why"]}
     deal(3)
     for s, r in zip(seats, rec["seats"]):
         s.update(invested=r["invested"], won=r["won"], stack=r["start_stack"] - r["invested"] + r["won"], street_invested=0,

@@ -45,7 +45,7 @@ def num(x, digits=1):
 
 
 def percent(x):
-    return f"{100 * x:.0f} %"
+    return "unter 1 %" if 0 < x < 0.005 else f"{100 * x:.0f} %"
 
 
 _WORD = {"A": "Ass", "K": "König", "Q": "Dame", "J": "Bube", "T": "10"}
@@ -157,6 +157,64 @@ def category(value):
 
 def describe(value):
     return CAT_NAMES[value >> 20]
+
+
+_ONE = ["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun", "Zehn", "Bube", "Dame", "König", "Ass"]
+_MANY = ["Zweien", "Dreien", "Vieren", "Fünfen", "Sechsen", "Siebenen", "Achten", "Neunen", "Zehnen", "Buben", "Damen",
+         "Könige", "Asse"]
+_MAIN = {1: 1, 2: 2, 3: 1, 6: 2, 7: 1}  # how many of the leading ranks form the made hand (the rest are kickers)
+
+
+def ranks_of(value):
+    """The ranks that decide between two hands of the same category, most important first."""
+    cat, v = value >> 20, value & 0xFFFFF
+    if cat in (4, 8):
+        return [v]
+    weights = {1: [2197, 169, 13, 1], 2: [169, 13, 1], 3: [169, 13, 1], 6: [13, 1], 7: [13, 1]}.get(cat) \
+        or [13 ** i for i in (4, 3, 2, 1, 0)]
+    out = []
+    for w in weights:
+        out.append(v // w)
+        v %= w
+    return out
+
+
+def describe_full(value):
+    """'Drilling Sechsen', 'Straße bis Dame'."""
+    cat, r = value >> 20, ranks_of(value)
+    if cat == 0:
+        return f"Höchste Karte {_ONE[r[0]]}"
+    if cat in (1, 3, 7):
+        return f"{ {1: 'Paar', 3: 'Drilling', 7: 'Vierling'}[cat]} {_MANY[r[0]]}"
+    if cat in (2, 6):
+        return f"{CAT_NAMES[cat]}, {_MANY[r[0]]} und {_MANY[r[1]]}"
+    if cat in (4, 8):
+        return f"{CAT_NAMES[cat]} bis {_ONE[r[0]]}"
+    return f"Flush bis {_ONE[r[0]]}"
+
+
+def decider(win, lose):
+    """Why `win` beats `lose` although both are the same kind of hand; '' when the kind already says it."""
+    if win >> 20 != lose >> 20 or win == lose:
+        return ""
+    for i, (a, b) in enumerate(zip(ranks_of(win), ranks_of(lose))):
+        if a != b:
+            kicker = i >= _MAIN.get(win >> 20, 5)
+            return f"{'Beikarte ' if kicker else ''}{_ONE[a]} schlägt {_ONE[b]}"
+    return ""
+
+
+def on_board(hole, board):
+    """True when the pair/trips/... counts for everybody: the own cards add nothing to the made hand."""
+    if len(board) < 2:
+        return False
+    cat = category(eval7(list(hole) + list(board)))
+    if cat not in _MAIN:
+        return cat > 0 and len(board) == 5 and category(eval7(board)) == cat and eval7(list(hole) + list(board)) == eval7(board)
+    counts = sorted((sum(c >> 2 == r for c in board) for r in {c >> 2 for c in board}), reverse=True) + [0]
+    own_ranks = ranks_of(eval7(list(hole) + list(board)))[:_MAIN[cat]]
+    need = {1: [2], 2: [2, 2], 3: [3], 6: [3, 2], 7: [4]}[cat]
+    return all(sum(c >> 2 == r for c in board) >= k for r, k in zip(own_ranks, need)) and counts[0] >= need[0]
 
 
 # ------------------------------------------------------------------ deck

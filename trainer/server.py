@@ -17,7 +17,7 @@ from . import coach, ranges, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import review_hand, aggregate, hand_flags
-from .cards import hand_class, num
+from .cards import card_str, decider, describe_full, hand_class, num
 from .db import DB
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -103,7 +103,8 @@ class App:
         if c["mode"] not in ("practice", "cash"):
             c["mode"] = "practice"
         n = max(2, min(8, int(c["players"])))
-        stack = int(c["stack_bb"]) * 100
+        c["stack_bb"] = max(10, min(500, int(c["stack_bb"])))
+        stack = c["stack_bb"] * 100
         bots = []
         for b in list(c["bots"]):
             if isinstance(b, str):
@@ -242,7 +243,11 @@ class App:
             simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen)
         else:
             simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb)
-        return {**simple, "chosen": d["chosen"], "street": d["street"]}
+        # the situation as it was at this moment: what "copy for an AI" hands on
+        done = [{"is_hero": s.is_hero, "position": s.position, "name": s.name, "idx": s.idx} for s in g.seats]
+        return {**simple, "chosen": d["chosen"], "street": d["street"],
+                "tisch": [card_str(c) for c in d["board"]], "pot": num(d["pot"] / g.bb),
+                "verlauf": [walk.act_text(a, done[a["seat"]], g.bb) for a in seen]}
 
     def next_hand(self):
         if not self.game.over:
@@ -284,9 +289,16 @@ class App:
                 "board": st["board"],
                 "seats": [{"idx": s["idx"], "name": s["name"], "net_bb": round(s["net"] / g.bb, 2),
                            "hand_name": s["hand_name"], "folded": s["folded"],
-                           "cards": [__import__("trainer.cards", fromlist=["card_str"]).card_str(c) for c in s["cards"]]}
+                           "cards": [card_str(c) for c in s["cards"]]}
                           for s in g.record["seats"]],
             }
+            if g.showdown:  # say which hand won and what decided it
+                won = g.record["seats"][g.record["winners"][0]]
+                me = g.record["seats"][0]
+                text = describe_full(won["hand_value"])
+                if not me["folded"] and 0 not in g.record["winners"] and decider(won["hand_value"], me["hand_value"]):
+                    text += f", {decider(won['hand_value'], me['hand_value'])}"
+                st["result"]["detail"] = text
         return st
 
     def stats(self):
@@ -323,7 +335,7 @@ def dispatch(app, method, url, body=None):
                     h["review"] = review_hand(rec)
                     app.db.update_review(h["id"], h["review"])
                     h["analysis"] = walk.analyze(rec, h["review"])
-                    h["replay"] = walk.replay(rec)
+                    h["replay"] = walk.replay(rec, h["review"])
                     h["raw"] = walk.localize(rec)
                 return (200, h) if h else (404, {"error": "nicht gefunden"})
             if path == "/api/export":

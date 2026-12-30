@@ -102,7 +102,7 @@ thin = {**d_shove, "to_call": 1000, "pot": 6000, "n_action": 1}
 for hero_cards in (("Ah", "8c"), ("7h", "6h"), ("Ac", "2d"), ("9s", "9h")):
     o = postflop([card(c) for c in hero_cards], thin, "fold", actions_shove, 100)
     f = dict(o["facts"])
-    assert not ("Zu teuer" in o["why"] and int(f["Gewinnchance (geschätzt)"][:-2]) > int(f["Nötig zum Mitgehen"][:-2])), o
+    assert not ("Zu teuer" in o["why"] and int(next(v for k, v in f.items() if k.startswith("Gewinnchance"))[:-2].replace("unter ", "")) > int(f["Nötig zum Mitgehen"][:-2])), o
 
 # finished hands: German names (also for records stored with English ones), analysis and replay
 last = app.db.all_raw()
@@ -159,3 +159,32 @@ with tempfile.TemporaryDirectory() as tmp:
         dispatch(a2, "POST", "/api/act", {"action": "fold"})
     assert a2.state()["hand_no"] == nr == a2.db.list_hands(1)[0]["id"] and a2.db.count() == count
 print("ok reload and undo")
+
+# review round 2: huge bluffs are judged by size, one chance per situation, the takeaway picks the dearest mistake
+from .cards import card, eval7, decider, describe_full, on_board, percent
+_c = lambda s: [card(x) for x in s.split()]
+_d = {"n_action": 0, "street": "turn", "board": _c("Ad Ks 9h Qc"), "pot": 1600, "to_call": 0, "current_bet": 0, "stack": 9600,
+      "street_invested": 0, "villains": [{"seat": 1, "stack": 10000}], "to": 9600, "legal": {"raise": True}}
+_o = postflop(_c("7h 2c"), _d, "raise", [], 100)
+assert _o["verdict"] == "major" and _o["act"] == "All-in" and "96 bb" in _o["why"], _o
+assert postflop(_c("7h 2c"), {**_d, "to": 800}, "raise", [], 100)["act"] == "Setzen"
+assert percent(0.001) == "unter 1 %" and describe_full(eval7(_c("6h 6c 6d As 2h"))) == "Drilling Sechsen"
+assert decider(eval7(_c("6h 6c 6d As 2h")), eval7(_c("6h 6c 6d Js 2h"))) == "Beikarte Ass schlägt Bube"
+assert on_board(_c("Ah Jc"), _c("6d 3s 3h")) and not on_board(_c("Ah 3c"), _c("6d 3s 3h"))
+import random as _random
+from . import walk
+from .analysis import review_hand
+from .server import App
+for _seed in range(60):
+    _a = App(":memory:")
+    _a.rng.seed(_seed)
+    _a.new_table(_a.cfg)
+    while not _a.game.over:
+        _legal = _a.game.legal_actions(_a.game.seats[0])
+        _a.act("call" if _legal["call"] else "check", 0)
+    _rec, _rv = _a.game.record, review_hand(_a.game.record)
+    for _s in walk.analyze(_rec, _rv)["streets"]:
+        _mine = [d["simple"]["chance"] for d in _rv["decisions"] if d["street"] == _s["street"]]
+        if _mine:
+            assert [v for _, v in _s["chances"]] == [v for v in _mine if v], (_seed, _s, _mine)
+print("ok review round 2")

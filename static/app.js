@@ -14,7 +14,8 @@
   const fmt = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d || 0).toLocaleString("de-DE", { maximumFractionDigits: d });
   const sign = (x) => (x > 0 ? "+" : "") + fmt(x, 1);
   const num = (v) => (v === null || v === undefined ? "–" : typeof v === "number" ? fmt(v, 2) : v);
-  const isPhone = () => window.matchMedia("(max-width:600px)").matches;
+  // the same condition as the phone layout in style.css: upright, or a phone held sideways
+  const isPhone = () => window.matchMedia("(max-width:600px), (orientation:landscape) and (max-height:500px) and (pointer:coarse)").matches;
 
   const RANK_WORD = { A: "Ass", K: "König", Q: "Dame", J: "Bube", T: "10" };
   const RANK_PLURAL = { A: "Asse", K: "Könige", Q: "Damen", J: "Buben", T: "Zehnen", 9: "Neunen", 8: "Achten", 7: "Siebenen", 6: "Sechsen", 5: "Fünfen", 4: "Vieren", 3: "Dreien", 2: "Zweien" };
@@ -63,6 +64,7 @@
   const logLine = (html) => { const l = $("#log"); l.insertAdjacentHTML("beforeend", `<div>${html}</div>`); l.scrollTop = l.scrollHeight; };
 
   // ------------------------------------------------------------ render
+  const buyinText = (ss) => (ss.buyins > 1 || ss.topups ? `(${ss.buyins}× eingekauft${ss.topups ? `, ${ss.topups}× aufgefüllt` : ""})` : "");
   let appliedCfg = "";
   function render(st) {
     if (replay) endReplay();
@@ -76,13 +78,18 @@
     $("#stackinfo").classList.toggle("hidden", ss.mode !== "cash");
     if (ss.mode === "cash") {
       $("#stack").textContent = fmt(bb(st.seats[0].stack), 1) + " bb";
-      $("#buyins").textContent = (ss.buyins > 1 || ss.topups ? `(${ss.buyins}× eingekauft${ss.topups ? `, ${ss.topups}× aufgefüllt` : ""})` : "");
-      $("#btn-topup").classList.toggle("hidden", !ss.can_topup);
+      $("#buyins").textContent = buyinText(ss);
     }
+    $("#btn-topup").classList.toggle("hidden", !(ss.mode === "cash" && ss.can_topup));
 
     drawTable(st);
     renderControls(st);
+    // rebuys and top-ups change the stack: say so on screen (the log is hidden on phones)
+    const note = (st.notices || []).join(" · "), key = st.hand_no + note;
+    if (note && key !== noted) hint(note);
+    noted = key;
   }
+  let noted = "";
 
   // board, pot and seats: used by the live game and by the replay of a finished hand
   function drawTable(st) {
@@ -112,7 +119,8 @@
       if (!phone) { el.style.left = x + "%"; el.style.top = y + "%"; }
       if (scale < 1) el.style.transform = `translate(-50%,-50%) scale(${scale.toFixed(2)})`;
       const net = st.over ? (s.won - s.invested) : 0;
-      const pos = `<span class="pos ${i === st.button ? "btn" : ""}">${i === st.button ? "D · " : ""}${s.position}</span>`;
+      // narrow seats: the yellow badge marks the dealer, "D ·" only where the position does not already say it
+      const pos = `<span class="pos ${i === st.button ? "btn" : ""}">${i !== st.button ? "" : !phone ? "D · " : s.position === "BTN" ? "" : "D "}${s.position}</span>`;
       const chip = !st.over && s.street_invested > 0 ? `<span class="bet">${fmt(bb(s.street_invested), 1)}</span>` : "";
       const res = net ? `<span class="res ${net > 0 ? "won" : "lost"}">${sign(bb(net))}</span>` : "";
       el.dataset.pos = s.position;
@@ -120,7 +128,9 @@
         // every seat has the same fixed lines, so nothing moves when bets, names and results come and go
         const stack = s.allin && !st.over ? "All-in" : !s.is_hero && st.over && s.hand_name ? s.hand_name : `${fmt(bb(s.stack), 1)} bb`;
         const hn = s.is_hero && s.hand_name ? `<span class="hn">${s.hand_name}</span>` : "";
-        el.innerHTML = `<div class="box">${pos}<div class="name">${s.name}</div><div class="stack">${stack}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
+        // opponents: the position shares the stack line, so it never covers a name; a shown hand takes the line
+        const line = s.is_hero ? stack : st.over && s.hand_name ? stack : `${pos}${stack}`;
+        el.innerHTML = `<div class="box">${s.is_hero ? pos : ""}<div class="name">${s.name}</div><div class="stack">${line}</div><div class="cards"></div><div class="slot">${hn}${res || chip}</div></div>`;
       } else {
         el.innerHTML = `<div class="box">${pos}
         ${net ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
@@ -152,6 +162,7 @@
     $("#btn-raise").disabled = over || !legal || !legal.raise;
     ["#btn-next", "#btn-review", "#banner"].forEach(id => $(id).classList.toggle("hidden", !over));
     ["#btn-fold", "#btn-check", "#btn-raise", "#sizing"].forEach(id => $(id).classList.toggle("hidden", over));
+    $("#btn-fold").classList.toggle("free", !over && !!legal && legal.check);
     $("#sizing").classList.remove("custom");
     $("#sizing").style.visibility = (over || !legal || !legal.raise) ? "hidden" : "visible";
     if (legal && !over) {
@@ -167,8 +178,7 @@
       const winners = r.winners.map(i => r.seats[i]);
       const names = winners.map(w => w.name).join(" und ");
       const verb = winners.length > 1 ? "gewinnen" : winners[0].idx === 0 ? "gewinnst" : "gewinnt";
-      const hands = [...new Set(winners.map(w => w.hand_name).filter(Boolean))];
-      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>${names} ${verb}${st.showdown && hands.length ? ` (${hands.join(", ")})` : ""}</span>`;
+      $("#banner").innerHTML = `<b class="num ${hero.net_bb >= 0 ? "pos" : "neg"}">${sign(hero.net_bb)} bb</b><span>${names} ${verb}${st.showdown && r.detail ? ` (${r.detail})` : ""}</span>`;
     }
 
     renderCoach(st.coach);
@@ -243,7 +253,7 @@
     }
     // one button per amount; what reaches the whole stack is "All-in"
     presets = [...presets, ["All-in", hi]].map(([k, v]) => [k, clampSize(v, lo, hi)]);
-    presets = presets.filter(([k, v], i) => (v < hi || k === "All-in") && presets.findIndex(q => q[1] === v) === presets.findIndex(q => q[0] === k));
+    presets = presets.filter(([k, v], i) => k === "All-in" || (v < hi && presets.findIndex(q => q[1] === v) === i));
     sizingBB = clampSize(sizingBB, lo, hi);
     const p = $("#presets"); p.innerHTML = "";
     presets.forEach(([k, v]) => { const b = document.createElement("button"); b.innerHTML = `<small>${k}</small><b>${fmt(v, 1)}</b>`; b.onclick = () => setSize(v); p.appendChild(b); });
@@ -251,7 +261,6 @@
     other.innerHTML = "<small>Andere</small><b>…</b>"; other.onclick = () => { $("#sizing").classList.add("custom"); lock(); };
     p.appendChild(other);
     const sl = $("#slider"); sl.min = lo; sl.max = hi; sl.step = 0.5;
-    const am = $("#amount"); am.min = lo; am.max = hi;
     setSize(sizingBB);
   }
   const clampSize = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v * 2) / 2));
@@ -259,13 +268,13 @@
     if (!S || !S.legal || !S.legal.raise) return;
     const lo = bb(S.legal.min_raise_to), hi = bb(S.legal.max_raise_to);
     sizingBB = clampSize(v, lo, hi);
-    $("#slider").value = sizingBB; $("#amount").value = sizingBB;
+    $("#slider").value = sizingBB; $("#amount").value = String(sizingBB).replace(".", ",");
     $("#raise-label").textContent = (sizingBB >= hi ? "All-in " : S.current_bet === 0 ? "Setzen " : "Erhöhen auf ") + fmt(sizingBB, 1) + "\u00a0bb";
     [...$("#presets").children].forEach((b, i) => b.classList.toggle("on", !!presets[i] && Math.abs(presets[i][1] - sizingBB) < 0.01));
   }
   $("#btn-presets").onclick = () => { $("#sizing").classList.remove("custom"); lock(); };
   $("#slider").oninput = (e) => setSize(parseFloat(e.target.value));
-  $("#amount").onchange = (e) => setSize(parseFloat(e.target.value));
+  $("#amount").onchange = (e) => { const v = parseFloat(e.target.value.replace(",", ".")); setSize(Number.isFinite(v) ? v : sizingBB); };
 
   // ------------------------------------------------------------ actions
   async function act(kind, to) {
@@ -274,7 +283,7 @@
     logStack.push({ html: $("#log").innerHTML, at: { ...lastLogged } });
     try { render(await api("/api/act", { action: kind, to: Math.round((to || 0) * S.bb) })); } finally { busy = false; }
   }
-  const fold = () => act("fold");
+  const fold = () => (S && !S.over && S.legal && S.legal.check && !replay ? hint("Checken kostet nichts, passen musst du hier nicht. Tipp auf „Checken“.") : act("fold"));
   const check = () => act(S && S.legal && S.legal.call ? "call" : "check");
   const raise = () => act("raise", sizingBB);
   // ------------------------------------------------------------ one finished hand: explain, replay, copy
@@ -288,8 +297,8 @@
   };
   const show = (cards) => (cards || []).map(x => (x[0] === "T" ? "10" : x[0]) + (SUIT[x[1]] || x[1]));
   const pct = (v) => (v === null ? "–" : v + " %");
-  const chanceRows = (s) => s.chance === null ? [["Gewinnchance", "Alle Gegner hatten schon aufgegeben"]]
-    : [["Gewinnchance (geschätzt)", pct(s.chance)], ["Gegen ihre echten Karten (hinterher gesehen)", pct(s.chance_real)]];
+  const chanceRows = (s) => s.opponents === 0 ? [["Gewinnchance", "Alle Gegner hatten schon aufgegeben"]]
+    : [...s.chances, ["Gegen ihre echten Karten (hinterher gesehen)", pct(s.chance_real)]];
 
   function handForAI(id, h) {
     const raw = h.raw, chips = (x) => Math.round(x / raw.bb * 10) / 10;
@@ -303,8 +312,8 @@
       spieler: raw.seats.map(s => ({ name: s.name, position: s.position, karten: show(cardsFromInts(s.cards)), blatt: s.hand_name || undefined, gepasst: s.folded, ergebnis_bb: chips(s.net) })),
       phasen: h.analysis.streets.map(s => ({
         phase: s.label, tisch: show(s.board), ausgeteilt: s.dealt, nach_meinem_ausstieg: s.after_exit, verlauf: s.actions, mein_blatt: s.made,
-        gewinnchance_geschaetzt: s.chance === null ? undefined : pct(s.chance), gewinnchance_mit_echten_karten: s.chance === null ? undefined : pct(s.chance_real),
-        meine_zuege: h.review.decisions.filter(d => d.street === s.street).map(d => ({ aktion: ACT[d.chosen], urteil: WORD[d.verdict], warum: d.simple.why, erklaerung: d.simple.explain, besser: d.simple.best || undefined, zahlen: Object.fromEntries(d.simple.facts) })),
+        gewinnchance_geschaetzt: s.chances.length ? Object.fromEntries(s.chances) : undefined, gewinnchance_mit_echten_karten: s.chance_real === null ? undefined : pct(s.chance_real),
+        meine_zuege: h.review.decisions.filter(d => d.street === s.street).map(d => ({ aktion: d.simple.act || ACT[d.chosen], urteil: WORD[d.verdict], warum: d.simple.why, erklaerung: d.simple.explain, besser: d.simple.best || undefined, zahlen: Object.fromEntries(d.simple.facts) })),
       })),
       ende: h.analysis.end,
       fazit: h.analysis.takeaway,
@@ -345,7 +354,8 @@
   let replay = null;  // { frames, i, y } while a finished hand is being shown; the live state S stays untouched
   const frameState = () => replay.frames[replay.i].state;
   function showFrame() {
-    $("#rp-caption").textContent = `Runde ${replay.id} · ${replay.i + 1}/${replay.frames.length} · ${replay.frames[replay.i].caption}`;
+    const f = replay.frames[replay.i];
+    $("#rp-caption").innerHTML = `<div class="muted">Runde ${replay.id} · ${replay.i + 1}/${replay.frames.length}</div><div class="rp-what">${esc(f.caption)}</div>${f.verdict ? `<div class="rp-verdict"><span class="badge ${f.verdict.verdict}">${WORD[f.verdict.verdict]}</span> ${esc(f.verdict.why)}</div>` : ""}`;
     $("#rp-back").disabled = replay.i === 0;
     $("#rp-fwd").disabled = $("#rp-end").disabled = replay.i === replay.frames.length - 1;
     drawTable(frameState());
@@ -355,7 +365,7 @@
     const h = await loadHand(id);
     if (h.error || busy) return;
     clearTimeout(autoTimer);
-    replay = { id, i: 0, y: window.scrollY, panel: document.body.classList.contains("panel"), top: $("#tab-review").scrollTop, frames: h.replay.map(f => ({ caption: f.caption, state: { ...f.state, replay: true } })) };
+    replay = { id, i: 0, y: window.scrollY, panel: document.body.classList.contains("panel"), top: $("#tab-review").scrollTop, frames: h.replay.map(f => ({ caption: f.caption, verdict: f.verdict, state: { ...f.state, replay: true } })) };
     document.body.classList.remove("panel");
     document.body.classList.add("replay");
     $("#replaybar").classList.remove("hidden");
@@ -390,11 +400,11 @@
     const show = (cards) => (cards || []).map(x => (x[0] === "T" ? "10" : x[0]) + (SUIT[x[1]] || x[1]));
     const data = {
       frage: "Erkläre mir in einfachen Worten, warum diese Bewertung meines Pokerzugs (Texas Hold'em) richtig oder falsch ist und was ich daraus lernen soll. Alle Beträge in Big Blinds.",
-      meine_karten: show(S.seats[0].cards), meine_position: S.seats[0].position, tisch_jetzt: show(S.board), pot_jetzt: fmt(bb(S.pot), 1),
-      bewertet: { phase: STREET[c.street], meine_aktion: ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, zahlen: Object.fromEntries(c.facts || []) },
-      verlauf: [...$("#log").children].map(l => l.textContent),
+      meine_karten: show(S.seats[0].cards), meine_position: S.seats[0].position, tisch_beim_zug: show(c.tisch), pot_beim_zug: c.pot,
+      bewertet: { phase: STREET[c.street], meine_aktion: c.act || ACT[c.chosen], urteil: WORD[c.verdict], warum: c.why, besser: c.best || undefined, erklaerung: c.explain, zahlen: Object.fromEntries(c.facts || []) },
+      verlauf_bis_zum_zug: c.verlauf,
     };
-    if (S.over && S.hand_id) data.ganze_hand = handForAI(S.hand_id, await loadHand(S.hand_id));
+    if (S.over && S.hand_id) data.was_danach_kam_ganze_hand = handForAI(S.hand_id, await loadHand(S.hand_id));
     if (await toClipboard(JSON.stringify(data, null, 1))) btn.textContent = "Kopiert ✓";
   }
 
@@ -468,6 +478,30 @@
   $("#help-close").onclick = () => $("#help").classList.add("hidden");
   $("#help").onclick = (e) => { if (e.target.id === "help") $("#help").classList.add("hidden"); };
 
+  // ------------------------------------------------------------ Android back closes what is on top, not the page
+  const layers = [  // topmost first
+    [() => !$("#help").classList.contains("hidden"), () => $("#help").classList.add("hidden")],
+    [() => !$("#sheet").classList.contains("hidden"), () => { closeSheet(); lock(); }],
+    [() => !!replay, () => endReplay()],
+    [() => document.body.classList.contains("panel"), () => closePanel()],
+  ];
+  let guard = false, ownBack = false;  // one extra history entry exists while any layer is open
+  function syncHistory() {
+    if (ownBack) return;
+    const open = layers.some(([isOpen]) => isOpen());
+    if (open && !guard) { history.pushState({ layer: 1 }, ""); guard = true; }
+    else if (!open && guard) { guard = false; ownBack = true; history.back(); }
+  }
+  window.addEventListener("popstate", () => {
+    if (ownBack) { ownBack = false; syncHistory(); return; }
+    guard = false;
+    const top = layers.find(([isOpen]) => isOpen());
+    if (top) top[1]();
+    syncHistory();
+  });
+  const watcher = new MutationObserver(syncHistory);
+  [document.body, $("#sheet"), $("#help")].forEach(el => watcher.observe(el, { attributes: true, attributeFilter: ["class"] }));
+
   // ------------------------------------------------------------ tabs
   function showTab(name) {
     if (isPhone() && !document.body.classList.contains("panel")) { document.body.classList.add("panel"); lock(); }
@@ -494,14 +528,15 @@
     const old = !c && lastVerdict && lastVerdict.hand !== S.hand_no;
     if (old) c = lastVerdict.c;
     if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
-    box.className = c.verdict + (old ? " old" : "");
-    box.innerHTML = `<div class="c-head"><div class="c-title"><b>${WORD[c.verdict]}</b><span>${old ? "Letzte Runde" : `${ACT[c.chosen]} · ${STREET_SHORT[c.street]}`}</span></div>${!old && S.can_undo ? '<button id="c-undo" class="mini">↩ Nochmal</button>' : ""}<button id="c-more" class="mini">Warum?</button></div>
-      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}`;
+    box.className = old ? "old" : c.verdict;
+    const title = old ? `<span>Letzte Runde: ${WORD[c.verdict]}</span>` : `<b>${WORD[c.verdict]}</b><span>${c.act || ACT[c.chosen]} · ${STREET_SHORT[c.street]}</span>`;
+    box.innerHTML = `<div class="c-head"><div class="c-title">${title}</div>${!old && S.can_undo ? '<button id="c-undo" class="mini">↩ Nochmal</button>' : ""}<button id="c-more" class="mini">Warum?</button></div>
+      ${old ? "" : `<div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}`}`;
     if ($("#c-undo")) $("#c-undo").onclick = undo;
     $("#c-more").onclick = () => openVerdict(c, old);
   }
   function openVerdict(c, old) {
-    $("#sheet-title").textContent = `${WORD[c.verdict]} · ${ACT[c.chosen]} · ${STREET[c.street]}`;
+    $("#sheet-title").textContent = `${WORD[c.verdict]} · ${c.act || ACT[c.chosen]} · ${STREET[c.street]}`;
     $("#sheet-body").innerHTML = `<p class="c-exp">${esc(c.why)}</p>${c.best ? `<p class="c-exp">Besser: <b>${esc(c.best)}</b></p>` : ""}${explainHTML(c.explain)}${factsHTML(c.facts)}${old ? "" : '<button id="c-copy">Für KI kopieren</button>'}`;
     if ($("#c-copy")) $("#c-copy").onclick = (e) => copyVerdict(c, e.currentTarget);
     $("#sheet").classList.remove("hidden");
@@ -511,11 +546,11 @@
 
   // ------------------------------------------------------------ review
   const summaryText = (n) => n ? `${n} grobe${n === 1 ? "r" : ""} Fehler` : "Keine groben Fehler";
-  function decisionHTML(d, inStreet) {
+  function decisionHTML(d, inStreet, nth) {
     const s = d.simple;
     if (!s) return `<div class="dec ${d.verdict}"><b>${STREET[d.street]}</b>: ${esc(d.text)}</div>`;
     return `<div class="dec ${d.verdict}">
-      <div class="top"><span>${inStreet === true ? "<b>Dein Zug</b>" : `<b>${STREET[d.street]}</b> ${d.board ? mini(d.board.split(" ")) : ""}`}</span><span>${ACT[d.chosen]}</span></div>
+      <div class="top"><span>${inStreet === true ? "<b>Dein Zug</b>" : `<b>${STREET[d.street]}${nth ? `, ${nth}. Zug` : ""}</b> ${d.board ? mini(d.board.split(" ")) : ""}`}</span><span>${s.act || ACT[d.chosen]}</span></div>
       <div class="choice"><span class="badge ${d.verdict}">${WORD[d.verdict]}</span> ${esc(s.why)}</div>
       ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
       <details><summary>Warum?</summary>${explainHTML(s.explain)}${factsHTML(s.facts)}</details></div>`;
@@ -523,13 +558,14 @@
   function renderReview(rv, handId, extra, cards, board, rest) {
     const net = rv.net_bb;
     $("#tab-review").innerHTML = `
-      <div class="rv-head"><span class="hand">${handWords(rv.hand)} <span class="muted" data-pos="${rv.position}">${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700;white-space:nowrap">${sign(net)} bb</span></div>
+      <div class="rv-head"><span class="hand">${handWords(rv.hand)} <span class="muted rv-pos" data-pos="${rv.position}">Platz: ${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700;white-space:nowrap">${sign(net)} bb</span></div>
       <div class="rv-cards">${mini(cards)}${(board && board.length) || (rest && rest.length) ? `<span class="muted">Tisch</span>${mini(board)}${rest && rest.length ? `<span class="rest">${mini(rest)}</span>` : ""}` : ""}</div>
       ${handId ? '<div class="rv-buttons"><button id="rv-explain">Alles erklären</button><button id="rv-watch">Runde ansehen</button><button id="rv-copy">Runde kopieren</button></div>' : ""}
       <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">Runde ${handId} · </span>` : ""}${summaryText(rv.n_mistakes)}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
       <div id="rv-analysis"></div>
-      <div id="rv-list">${extra || ""}
-      ${rv.decisions.length ? rv.decisions.map(d => decisionHTML(d)).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}</div>
+      <div id="rv-list">
+      ${rv.decisions.length ? rv.decisions.map((d, i) => { const same = rv.decisions.filter(o => o.street === d.street); return decisionHTML(d, false, same.length > 1 ? same.indexOf(d) + 1 : 0); }).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}
+      ${extra || ""}</div>
       `;
     $("#tab-review").scrollTop = 0;
     if (!handId) return;
@@ -538,34 +574,53 @@
     $("#rv-copy").onclick = (e) => copyHand(handId, e.currentTarget);
   }
   // ------------------------------------------------------------ stats
-  const LABELS = { vpip: "Hände gespielt %", pfr: "Vor dem Flop erhöht %", three_bet: "Nachgesteigert %", fold_to_3bet: "Nach Nachsteigern gepasst %", ats: "Blinds angegriffen %", cbet: "Flop weitergesetzt %", fold_to_cbet: "Gegen Weitersetzen gepasst %", af: "Aggressivität", wtsd: "Bis zum Aufdecken %", wsd: "Beim Aufdecken gewonnen %", wwsf: "Nach Flop gewonnen %", bb_per_100: "bb je 100 Hände" };
+  const LABELS = {
+    bb_per_100: ["Gewinn je 100 Hände (bb)", "Über null gewinnst du."],
+    vpip: ["Hände gespielt %", "Wie oft du vor dem Flop freiwillig Geld setzt."],
+    pfr: ["Vor dem Flop erhöht %", "Wie oft du dabei selbst erhöhst."],
+    three_bet: ["Nachgesteigert %", "Jemand erhöht, du erhöhst noch einmal."],
+    fold_to_3bet: ["Nach Nachsteigern gepasst %", "Deine Erhöhung wird überboten und du gibst auf."],
+    ats: ["Blinds angegriffen %", "Alle haben gepasst, du erhöhst von hinten."],
+    cbet: ["Flop weitergesetzt %", "Du hast erhöht und setzt auf dem Flop nach."],
+    fold_to_cbet: ["Gegen Weitersetzen gepasst %", "Der Erhöher setzt nach und du gibst auf."],
+    af: ["Angriffslust", "Wie oft du setzt oder erhöhst, je einmal Mitgehen."],
+    wtsd: ["Bis zum Aufdecken %", "Wie oft du nach dem Flop bis zum Schluss bleibst."],
+    wsd: ["Beim Aufdecken gewonnen %", "Wie oft deine Hand dann die beste ist."],
+    wwsf: ["Nach Flop gewonnen %", "Wie oft du den Pot holst, wenn du den Flop siehst."],
+  };
   async function loadStats() {
     if (!statsDirty && $("#tab-stats").innerHTML) return;
     const s = await api("/api/stats");
     statsDirty = false;
     if (!s.hands) { $("#tab-stats").innerHTML = '<p class="muted">Noch keine Hände.</p>'; return; }
     const T = s.targets || {};
-    const TARGETS = Object.fromEntries(Object.entries(T).filter(([k, v]) => Array.isArray(v)).map(([k, v]) => [k, `${v[0]}–${v[1]}`]));
-    const tiles = ["bb_per_100", "vpip", "pfr", "three_bet", "fold_to_3bet", "ats", "cbet", "fold_to_cbet", "af", "wtsd", "wsd", "wwsf"].map(k =>
-      `<div class="tile"><div class="k">${LABELS[k]}</div><div class="v ${k === "bb_per_100" ? (s[k] >= 0 ? "num pos" : "num neg") : ""}">${num(s[k])}</div><div class="t">${TARGETS[k] ? "Ziel " + TARGETS[k] : `${s.hands} Hände`}</div></div>`).join("");
-    const leaks = s.leaks.map(l => `<div class="leak ${l.level}">${l.stat ? `<b>${l.stat} ${num(l.value)}</b> <span class="muted">(Ziel ${String(l.target).replace("-", "–")})</span><br>` : ""}${l.text}</div>`).join("");
+    const TARGETS = Object.fromEntries(Object.entries(T).filter(([k, v]) => Array.isArray(v)).map(([k, v]) => [k, `${fmt(v[0], 1)}–${fmt(v[1], 1)}`]));
+    const tiles = Object.entries(LABELS).map(([k, [label, what]]) =>
+      `<div class="tile"><div class="k">${label}</div><div class="v ${k === "bb_per_100" ? (s[k] >= 0 ? "num pos" : "num neg") : ""}">${num(s[k])}</div>${TARGETS[k] ? `<div class="t">Ziel ${TARGETS[k]}</div>` : ""}<div class="t">${what}</div></div>`).join("");
+    const main = s.leaks.slice(0, 3).map(l => `<div class="leak ${l.level}">${l.text}${l.stat ? `<div class="muted">${l.stat}: ${num(l.value)} (Ziel ${l.target})</div>` : ""}</div>`).join("");
+    const rest = s.leaks.slice(3).map(l => `<div class="leak ${l.level}">${l.text}${l.stat ? `<div class="muted">${l.stat}: ${num(l.value)} (Ziel ${l.target})</div>` : ""}</div>`).join("");
     const pos = Object.entries(s.positions).map(([p, v]) => `<tr data-pos="${p}"><td>${p}</td><td>${v.hands}</td><td>${num(v.vpip)}</td><td>${num(v.pfr)}</td><td class="num ${v.net_bb >= 0 ? "pos" : "neg"}">${sign(v.net_bb)}</td><td>${num(v.bb_per_100)}</td></tr>`).join("");
     const mistakes = s.top_mistakes.length ? s.top_mistakes.map(([t, c]) => `<tr><td>${t}</td><td>${c}</td></tr>`).join("") : "<tr><td class='muted'>keine</td><td></td></tr>";
     const hands = (arr) => arr.map(([h, n, net]) => `<tr><td>${handWords(h)}</td><td>${n}</td><td class="num ${net >= 0 ? "pos" : "neg"}">${sign(net)}</td></tr>`).join("");
+    const cash = S.session.mode === "cash" ? ` ${buyinText(S.session)}` : "";
+    const c = s.coach;
     $("#tab-stats").innerHTML = `
-      <h3>${s.hands} Hände (heute ${S.session.hands}) · ${sign(s.net_bb)} bb · ${num(s.mistakes_per_100)} Fehler je 100 · Zielwerte: ${T.label || ""}</h3>
+      <p class="st-head"><b>${s.hands} Hände</b>, davon heute ${S.session.hands}. Ergebnis: <b class="num ${s.net_bb >= 0 ? "pos" : "neg"}">${sign(s.net_bb)} bb</b>${cash}</p>
+      <h3>Das Wichtigste</h3>${main || '<p class="muted">Keine große Schwachstelle in den Zahlen.</p>'}
       ${chartSVG(s.cumulative)}
-      ${s.coach ? `<h3>Trainer: So nutzt dich ein guter Spieler aus</h3><div class="coach">${s.coach.profile ? `<div class="prof">Du spielst wie: <b>${esc(s.coach.profile)}</b></div>` : ""}
-        ${s.coach.vs_you.map(t => `<div class="vs">${esc(t)}</div>`).join("")}
-        ${s.coach.fixes.length ? `<div class="fixh">Das solltest du ändern, in dieser Reihenfolge</div>${s.coach.fixes.map((t, i) => `<div class="fix"><b>${i + 1}.</b> ${esc(t)}</div>`).join("")}` : ""}</div>` : ""}
-      <h3>Schwachstellen</h3>${leaks}
-      <h3>Kennzahlen</h3><div class="grid">${tiles}</div>
+      <details class="guide"><summary>Ausführliche Analyse</summary>
+      ${rest}
+      ${c ? `<div class="coach">${c.profile ? `<div class="prof">Du spielst wie: <b>${esc(c.profile)}</b></div>` : ""}
+        ${c.vs_you.map(t => `<div class="vs">${esc(t)}</div>`).join("")}
+        ${c.fixes.length ? `<div class="fixh">Das solltest du ändern, in dieser Reihenfolge</div>${c.fixes.map((t, i) => `<div class="fix"><b>${i + 1}.</b> ${esc(t)}</div>`).join("")}` : ""}</div>` : ""}
+      <h3>Kennzahlen (Ziele: ${T.label || ""})</h3><div class="grid">${tiles}</div>
+      <p class="muted">Grobe Fehler je 100 Hände: ${num(s.mistakes_per_100)}</p>
       <h3>Nach Sitzplatz</h3><table class="t"><tr><th>Platz</th><th>Hände</th><th>gespielt %</th><th>erhöht %</th><th>bb</th><th>je 100</th></tr>${pos}</table>
       <h3>Häufigste Fehler</h3><table class="t"><tr><th>Fehler</th><th>Anzahl</th></tr>${mistakes}</table>
       <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:12px">
         <div><h3>Beste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.best_hands)}</table></div>
         <div><h3>Schlechteste Hände</h3><table class="t"><tr><th>Hand</th><th>Mal</th><th>bb</th></tr>${hands(s.worst_hands)}</table></div>
-      </div>`;
+      </div></details>`;
   }
   function chartSVG(cum) {
     if (!cum || cum.length < 2) return "";
@@ -599,7 +654,7 @@
       log += `<div>${who} (${seat.position}) ${actText(a, seat.is_hero, a.amount / raw.bb, a.to / raw.bb)}</div>`;
     });
     const seats = raw.seats.map(s => `<tr><td>${s.is_hero ? "<b>Du</b>" : esc(s.name)} <span class="muted">${s.position}</span></td><td>${mini(cardsFromInts(s.cards))}</td><td>${s.folded ? '<span class="muted">gepasst</span>' : (s.hand_name || "")}</td><td class="num ${s.net >= 0 ? "pos" : "neg"}">${sign(s.net / raw.bb)}</td></tr>`).join("");
-    const extra = `<table class="t"><tr><th>Spieler</th><th>Karten</th><th>Blatt</th><th>bb</th></tr>${seats}</table><div class="actlog">${log}</div><h3>Deine Züge</h3>`;
+    const extra = `<details class="guide"><summary>Alle Karten und Verlauf</summary><table class="t"><tr><th>Spieler</th><th>Karten</th><th>Blatt</th><th>bb</th></tr>${seats}</table><div class="actlog">${log}</div></details>`;
     renderReview(h.review, id, extra, cardsFromInts(raw.seats.find(s => s.is_hero).cards), board, cardsFromInts(raw.runout || []));
     showTab("review");
     if (window.matchMedia("(max-width:600px)").matches) $("#panel").scrollIntoView();
@@ -623,6 +678,12 @@
 
   // ------------------------------------------------------------ settings
   const openKnobs = {};
+  let lastPreset = null;
+  const clampStack = () => {
+    const el = $("#cfg-stack"), v = parseInt(el.value, 10), ok = Math.max(10, Math.min(500, Number.isFinite(v) ? v : S.cfg.stack_bb));
+    if (ok !== v) hint("Der Stapel geht von 10 bis 500 bb.");
+    el.value = ok;
+  };
   const fmtKnob = (v) => fmt(v, 2);
   function renderSettings() {
     const cfg = S.cfg, styles = S.styles, knobs = S.knobs || [], defaults = S.style_defaults || {}, tpresets = S.table_presets || {};
@@ -637,7 +698,9 @@
     }
     const seated = JSON.stringify(Array.from({ length: cfg.players - 1 }, (_, j) => [botCfg(j + 1).style, Object.keys(botCfg(j + 1).params || {}).length]));
     const selected = (p) => JSON.stringify(p.bots.slice(0, cfg.players - 1).map(st => [st, 0])) === seated;
-    const presetBtns = Object.entries(tpresets).map(([k, p]) => `<button class="mini tpreset${selected(p) ? " on" : ""}" data-k="${k}" title="${esc(p.desc || "")}">${esc(p.label)}</button>`).join("");
+    const fitting = Object.keys(tpresets).filter(k => selected(tpresets[k]));  // short tables: several share their first seats
+    const chosen = fitting.includes(lastPreset) ? lastPreset : fitting[0];
+    const presetBtns = Object.entries(tpresets).map(([k, p]) => `<button class="mini tpreset${k === chosen ? " on" : ""}" data-k="${k}" title="${esc(p.desc || "")}">${esc(p.label)}</button>`).join("");
     const guide = `<details class="guide"><summary>Spielertypen: was sie tun und wie du sie schlägst</summary>${Object.entries(styles).map(([k, v]) => `<div class="gt"><b>${esc(v.label)}</b> · ${esc(v.desc)}<div class="ex">So schlägst du ihn: ${esc(v.exploit)}</div></div>`).join("")}</details>`;
     const scrolled = $("#tab-settings").scrollTop;
     $("#tab-settings").innerHTML = `
@@ -675,7 +738,7 @@
       $("#cfg-pending").classList.toggle("hidden", !pending);
       $("#cfg-apply").classList.toggle("primary", pending);
     };
-    ["#cfg-stack", "#cfg-reveal"].forEach(id => $(id).onchange = () => { S.cfg = readTable(); markPending(); });
+    ["#cfg-stack", "#cfg-reveal"].forEach(id => $(id).onchange = () => { clampStack(); S.cfg = readTable(); markPending(); });
     $("#set-autodeal").onchange = (e) => { $("#autodeal").checked = e.target.checked; scheduleDeal(); };
     $("#set-delay").onchange = (e) => { $("#delay").value = e.target.value; };
     markPending();
@@ -685,9 +748,10 @@
     document.querySelectorAll("#bots .knobtoggle").forEach(b => b.onclick = () => { openKnobs[b.dataset.seat] = !openKnobs[b.dataset.seat]; renderSettings(); });
     document.querySelectorAll("#bots .knobreset").forEach(b => b.onclick = () => { const i = +b.dataset.seat; setBot(i, { style: botCfg(i).style, params: {} }); renderSettings(); });
     document.querySelectorAll("#bots .knobs input[type=range]").forEach(r => r.oninput = () => { const i = +r.dataset.seat, b = botCfg(i); const params = { ...(b.params || {}) }; params[r.dataset.key] = parseFloat(r.value); setBot(i, { style: b.style, params }); r.nextElementSibling.textContent = fmtKnob(parseFloat(r.value)); markPending(); });
-    document.querySelectorAll(".tpreset").forEach(b => b.onclick = () => { const p = tpresets[b.dataset.k]; S.cfg = { ...S.cfg, players: 8, bots: p.bots.map(st => ({ style: st, params: {} })) }; renderSettings(); });
+    document.querySelectorAll(".tpreset").forEach(b => b.onclick = () => { const p = tpresets[b.dataset.k]; lastPreset = b.dataset.k; S.cfg = { ...S.cfg, players: 8, bots: p.bots.map(st => ({ style: st, params: {} })) }; renderSettings(); });
     $("#cfg-mode").onchange = () => { S.cfg = { ...S.cfg, mode: $("#cfg-mode").value, stack_bb: parseInt($("#cfg-stack").value, 10) || S.cfg.stack_bb }; renderSettings(); };
     $("#cfg-apply").onclick = async () => {
+      clampStack();
       const players = parseInt($("#cfg-players").value, 10);
       const body = { players, stack_bb: parseInt($("#cfg-stack").value, 10), mode: $("#cfg-mode").value, reveal_all: $("#cfg-reveal").checked, bots: Array.from({ length: players - 1 }, (_, j) => botCfg(j + 1)) };
       const st = await api("/api/new_table", body);

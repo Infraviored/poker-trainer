@@ -5,7 +5,7 @@ Chips are ints; big blind = 100 chips so 1 chip = 0.01bb.
 """
 import random
 import time
-from .cards import new_deck, eval7, describe, card_str
+from .cards import new_deck, eval7, describe, card_str, on_board
 
 STREETS = ["preflop", "flop", "turn", "river"]
 POS_NAMES = {
@@ -410,7 +410,7 @@ class Game:
                 "stack": s.stack, "invested": s.invested, "street_invested": s.street_invested,
                 "folded": s.folded, "allin": s.allin, "won": s.won,
                 "cards": [card_str(c) for c in s.cards] if (s.is_hero or (self.over and (reveal_all or (self.showdown and not s.folded)))) else (["??", "??"] if not s.folded or not self.over else []),
-                "hand_name": describe(s.hand_value) if (self.over and s.hand_value is not None) else None,
+                "hand_name": describe(s.hand_value) + (" (Tisch)" if on_board(s.cards, self.board) else "") if (self.over and s.hand_value is not None) else None,
                 "style": s.bot.style if s.bot else "hero",
             } for s in self.seats],
             "legal": self.legal_actions(hero) if (not self.over and self.to_act == 0) else None,

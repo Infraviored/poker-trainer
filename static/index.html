@@ -16,8 +16,7 @@
   <div class="brand">♠ Poker-Trainer</div>
   <div class="sess">
     Runde <b id="handno">–</b> · heute <b id="sess-net" class="num">0</b> bb
-    <span id="stackinfo" class="hidden">· Stapel <b id="stack">–</b> <span id="buyins" class="muted"></span>
-      <button id="btn-topup" class="hidden" title="Auf den Einkauf auffüllen (zwischen zwei Händen)">Auffüllen <kbd>T</kbd></button></span>
+    <span id="stackinfo" class="hidden">· Stapel <b id="stack">–</b> <span id="buyins" class="muted"></span></span>
   </div>
   <div class="controls">
     <label><input type="checkbox" id="autodeal"> Auto-Austeilen <kbd>A</kbd></label>
@@ -48,10 +47,11 @@
             <div id="custom">
               <button id="btn-presets" title="Zurück zu den Vorschlägen">‹</button>
               <input type="range" id="slider" min="0" max="100" step="1">
-              <input type="number" id="amount" step="0.5" min="0"> <span class="unit">bb</span>
+              <input type="text" id="amount" inputmode="decimal" autocomplete="off"> <span class="unit">bb</span>
             </div>
           </div>
           <button id="banner" class="hidden"></button>
+          <button id="btn-topup" class="hidden" title="Auf den Einkauf auffüllen (zwischen zwei Händen)">Auffüllen <kbd>T</kbd></button>
         </div>
         <div class="row">
           <button id="btn-fold" class="act fold">Passen <kbd>F</kbd></button>

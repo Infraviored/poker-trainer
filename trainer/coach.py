@@ -7,7 +7,7 @@ without giving anything away and does not depend on how the cards fell.
 import random
 
 from .bots import HAND_RANK, top_percent
-from .cards import category, eval7, hand_class, hand_words, num, percent
+from .cards import category, eval7, hand_class, hand_words, num, on_board, percent
 
 CAT_DE = ["nur hohe Karte", "ein Paar", "zwei Paare", "Drilling", "Straße",
           "Flush", "Full House", "Vierling", "Straight Flush"]
@@ -164,6 +164,15 @@ def estimate_equity(hero, board, ranges_, rng, n=400):
     return total / n
 
 
+def act_label(d, chosen):
+    """What the button said: a first bet is not a raise."""
+    if chosen != "raise":
+        return ACT_DE[chosen]
+    if d.get("to") and d["to"] >= d["street_invested"] + d["stack"]:
+        return "All-in"
+    return "Setzen" if d.get("current_bet") == 0 else "Erhöhen"
+
+
 def _res(verdict, why, best=None, tag=None, facts=(), explain=()):
     return {"verdict": verdict, "why": why, "best": best, "tag": tag,
             "facts": [list(f) for f in facts], "explain": list(explain)}
@@ -201,9 +210,6 @@ def _explain_hand(hand):
             out.append("Beide haben dieselbe Farbe, ein Flush ist also möglich. Das hilft ein wenig.")
         if hi - lo == 1:
             out.append("Die Werte liegen direkt nebeneinander, eine Straße ist also möglich.")
-    eq = estimate_equity(_cards_for(hand), [], [(1.0, False, False)], random.Random(hi * 13 + lo), n=1500)
-    out.append(f"Gegen eine zufällige Hand ist deine Gewinnchance etwa {percent(eq)}. "
-               "Gegen mehrere Gegner deutlich seltener.")
     return out
 
 
@@ -292,13 +298,19 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
         seat = d["villains"][0]["seat"]
         if any(a["seat"] == seat and a["type"] == "raise" and not a.get("forced") for a in seen):
             eq = estimate_equity(_cards_for(hand), [], [_range_of(seat, seen)], random.Random(rank), n=3000)
+            # a number is only shown when it points the same way as the verdict (or the text weighs both)
+            close_call = rec_act == "fold" and chosen == "call" and rank <= 85 and eq >= need
+            if (rec_act == "fold") != (eq < need) and not close_call:
+                eq = None
+        if eq is not None:
             facts.insert(2, ("Deine Gewinnchance (geschätzt)", percent(eq)))
             explain.insert(len(explain) - 1,
                            f"Gegen die Hände, mit denen der Gegner erhöht, ist deine Gewinnchance etwa {percent(eq)}. "
                            f"Nötig sind {percent(need)}. Ein Teil davon geht verloren, weil du oft vorher aufgeben musst.")
 
     def r(v, why, best=None, tag=None):
-        return _res(v, why, best, tag, facts, explain)
+        return {**_res(v, why, best, tag, facts, explain), "act": act_label(d, chosen),
+                "chance": None if eq is None else percent(eq)}
 
     if chosen == rec_act or (chosen == "check" and rec_act == "fold"):
         if chosen == "raise" and d.get("to"):
@@ -306,6 +318,11 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None):
             is_allin = d["to"] >= d["street_invested"] + d["stack"]
             if sit in ("rfi", "limped") and not is_allin and not 2.0 <= size <= 4.5 + n_limp:
                 return r("minor", "Erhöhen ist richtig, aber die Höhe ist ungewöhnlich.", "2 bis 3 bb")
+            if rank > 6 and size > 30 and d["to"] > 5 * (d.get("current_bet") or 100):
+                return r("major" if rank > 12 and size > 40 else "minor",
+                         f"Erhöhen ja, aber nicht so hoch: Du riskierst {num((d['to'] - d['street_invested']) / bb)} bb, "
+                         f"um {num(d['pot'] / bb)} bb zu gewinnen. Mitgehen dann nur noch bessere Hände.",
+                         "viel kleiner erhöhen", "overbet")
         good = {"fold": "Für diese Lage nicht stark genug, weg damit.",
                 "call": "Gut genug zum Mitgehen.",
                 "raise": "Starke Hand, also Druck machen." if rank <= TOP_RANK else "Richtig, hier macht man Druck.",
@@ -347,21 +364,23 @@ def postflop(hero, d, chosen, actions, bb):
     eq = estimate_equity(hero, board, [_range_of(v["seat"], seen) for v in vill], rng)
     pot, tc, river = d["pot"], d["to_call"], d["street"] == "river"
     strong = 0.65 if n == 1 else 0.5 if n == 2 else 0.42
-    facts = [("Du hast", CAT_DE[category(eval7(list(hero) + board))]),
-             ("Gegner in der Hand", str(n)),
-             ("Gewinnchance (geschätzt)", percent(eq))]
-
-    base = _board_cat(board) if len(board) < 5 else category(eval7(board))
     made = category(eval7(list(hero) + board))
+    shared = made > 0 and on_board(hero, board)
+    facts = [("Du hast", CAT_DE[made] + (" (liegt auf dem Tisch)" if shared else "")),
+             ("Gegner in der Hand", str(n)),
+             ("Gewinnchance gegen diesen Einsatz (geschätzt)" if d.get("current_bet") else "Gewinnchance (geschätzt)", percent(eq))]
     explain = []
     if made == 0:
         explain.append("Du hast noch nichts getroffen, nur deine höchste Karte zählt.")
-    elif made > base:
+    elif not shared:
         explain.append(f"Mit deinen Karten und dem Tisch hast du: {CAT_DE[made]}.")
     else:
         explain.append(f"Du hast zwar {CAT_DE[made]}, aber das liegt auf dem Tisch. Das haben alle.")
     explain.append(f"Die Gewinnchance ist eine Schätzung: 400 Mal werden den Gegnern Karten gegeben, "
                    f"die zu ihrem bisherigen Verhalten passen, und der Rest ausgeteilt. Deine Gewinnchance dabei: etwa {percent(eq)}.")
+    if d.get("current_bet"):
+        explain.append("Jemand hat gesetzt und hält deshalb meist etwas Gutes. Darum ist die Schätzung hier oft "
+                       "niedriger als vor seinem Einsatz.")
 
     def r(v, why, best=None, tag=None):
         reason = {"Erhöhen": "Warum erhöhen? Du liegst vorne: Schlechtere Hände zahlen noch, und wer auf eine "
@@ -374,7 +393,18 @@ def postflop(hero, d, chosen, actions, bb):
                              "Warum checken? Es kostet nichts, und mit dieser Hand lohnt sich kein Einsatz."}.get(best)
         if tag == "too tight":
             reason = "Warum nicht passen? Checken kostet nichts, und du kannst mit der nächsten Karte noch gewinnen."
-        return _res(v, why, best, tag, facts, ([reason] if reason else []) + explain)
+        return {**_res(v, why, best, tag, facts, ([reason] if reason else []) + explain),
+                "act": act_label(d, chosen), "chance": percent(eq)}
+
+    bet_word = "Setzen" if d.get("current_bet") == 0 else "Erhöhen"
+    hand_text = ("nur die höchste Karte" if made == 0 else "nichts außer dem, was auf dem Tisch liegt" if shared
+                 else CAT_DE[made])
+    # what a bet or raise really puts at risk: nobody can call more than the biggest stack behind
+    cost = max(0, (d.get("to") or 0) - d["street_invested"])
+    cost = min(cost, tc + max((v.get("stack", cost) for v in vill), default=cost))
+    size = max(0, cost - tc) / (pot + tc) if pot else 0
+    fold_needed = cost / (pot + cost) if cost else 0
+    price = f"Du riskierst {num(cost / bb)} bb, um {num(pot / bb)} bb zu gewinnen."
 
     if tc > 0:
         pot_eff = _effective_pot(d, seen)
@@ -385,6 +415,8 @@ def postflop(hero, d, chosen, actions, bb):
         facts.append(("Mitgehen bringt im Schnitt", ("+" if ev > 0 else "") + num(ev / bb) + " bb"))
         chance = f"Deine Gewinnchance: etwa {percent(eq)}, nötig: {percent(need)}."
         if chosen == "fold":
+            if eq > max(0.75, strong) and d.get("legal", {}).get("raise", True):
+                return r("major", f"Du lagst klar vorne ({percent(eq)}). Erhöhen wäre richtig gewesen.", "Erhöhen", "bad fold")
             if eq > need + 0.10:
                 return r("major" if eq > 0.45 else "minor", chance + " Mitgehen hätte sich gelohnt.", "Mitgehen", "bad fold")
             if eq > need:
@@ -400,15 +432,22 @@ def postflop(hero, d, chosen, actions, bb):
             if eq < need:
                 return r("note", chance + " Etwas zu wenig, aber nur knapp.")
             return r("ok", chance + " Mitgehen lohnt sich.")
+        other = "Mitgehen" if eq >= need else "Passen"
+        facts.append(("Dein Einsatz", f"{num(cost / bb)} bb in {num(pot / bb)} bb"))
         if eq >= strong:
             return r("ok", "Du liegst wahrscheinlich vorne. Erhöhen ist richtig.")
         if eq < 0.3:
+            facts.append(("Als Bluff nötig: Gegner gibt auf", f"in {percent(fold_needed)} der Fälle"))
+            if size >= 2.5 or (n > 1 and size >= 1):
+                return r("major", f"Riesen-Bluff: Du hast {hand_text}. {price}", other, "bluff")
             if n > 1:
-                return r("minor", "Bluff gegen mehrere Gegner klappt selten.",
-                         "Mitgehen" if eq >= need else "Passen", "bluff")
+                return r("minor", "Bluff gegen mehrere Gegner klappt selten.", other, "bluff")
+            if size > 1.2:
+                return r("minor", f"Sehr teurer Bluff. {price}", other, "bluff")
             return r("note", "Das ist ein Bluff. Er lohnt nur, wenn der Gegner oft aufgibt.")
-        return r("minor", "Deine Hand ist nur mittel. Erhöhen vertreibt vor allem schlechtere Hände.",
-                 "Mitgehen" if eq >= need else "Passen", "thin raise")
+        if size >= 2.5:
+            return r("major", f"Viel zu groß: Du hast {hand_text}. {price}", other, "overbet")
+        return r("minor", f"Du hast {hand_text}. Erhöhen vertreibt vor allem schlechtere Hände.", other, "thin raise")
 
     if chosen == "check":
         if eq > strong + (0.1 if not river else 0.05):
@@ -420,20 +459,25 @@ def postflop(hero, d, chosen, actions, bb):
         return r("ok", "Checken ist hier richtig. Der Pot bleibt klein.")
     if chosen == "fold":
         return r("major", "Nie passen, wenn Checken nichts kostet.", "Checken", "too tight")
-    size = ((d.get("to") or 0) - d["street_invested"]) / pot if pot else 0
-    fold_needed = size / (1 + size)
-    facts.append(("Dein Einsatz", f"{percent(size)} vom Pot"))
+    facts.append(("Dein Einsatz", f"{num(cost / bb)} bb in {num(pot / bb)} bb ({percent(size)} vom Pot)"))
+    smaller = "kleiner setzen oder checken"
     if eq < 0.3:
         facts.append(("Als Bluff nötig: Gegner gibt auf", f"in {percent(fold_needed)} der Fälle"))
         explain.append("Bluffen heißt: Du gewinnst vor allem, wenn der Gegner aufgibt. "
                        f"Bei diesem Einsatz muss er das öfter als in {percent(fold_needed)} der Fälle tun.")
+        if size >= 2.5 or (n > 1 and size >= 1):
+            return r("major", f"Riesen-Bluff: Du hast {hand_text}. {price}", "Checken", "bluff")
         if n > 1:
             return r("minor", f"Bluff gegen {n} Gegner klappt selten.", "Checken", "bluff")
+        if size > 1.2:
+            return r("minor", f"Sehr teurer Bluff. {price}", smaller, "bluff")
         return r("note", f"Das ist ein Bluff. Er lohnt, wenn der Gegner öfter als {percent(fold_needed)} aufgibt.")
     if eq >= strong:
         if size > 1.6:
             return r("minor", "Vorne bist du, aber so viel zahlt kaum jemand.", "halben bis ganzen Pot setzen", "overbet")
         return r("ok", f"Du liegst wahrscheinlich vorne ({percent(eq)}). Schlechtere Hände sollen zahlen.")
+    if size >= 2.5:
+        return r("major", f"Viel zu groß: Du hast {hand_text}. {price}", smaller, "overbet")
     if size > 0.8:
-        return r("minor", "Für eine mittlere Hand ist das viel Geld.", "kleiner setzen oder checken", "overbet")
-    return r("ok", "Mittelstarke Hand, kleiner Einsatz ist vertretbar. Checken wäre auch gut.")
+        return r("minor", f"Zu viel Geld: Du hast {hand_text}. {price}", smaller, "overbet")
+    return r("ok", f"Du hast {hand_text}: Ein kleiner Einsatz ist vertretbar. Checken wäre auch gut.")

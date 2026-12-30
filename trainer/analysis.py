@@ -55,6 +55,9 @@ def review_hand(rec):
             "street": d["street"], "board": " ".join(card_str(c) for c in d["board"]),
             "pot_bb": _bb(pot, bb), "to_call_bb": _bb(tc, bb), "chosen": chosen,
             "to_bb": _bb(d["to"], bb) if d.get("to") else None, "n_in_hand": d["n_in_hand"],
+            # what the mistake was about, to find the most expensive one
+            "cost_bb": _bb(min(d["to"] - d["street_invested"], tc + max((v["stack"] for v in d["villains"]), default=0))
+                           if chosen == "raise" and d.get("to") else tc if chosen == "call" else pot / 2, bb),
         }
         pot_odds = tc / (pot + tc) if tc > 0 else None
         out["pot_odds"] = round(pot_odds, 3) if pot_odds is not None else None
@@ -506,9 +509,9 @@ def find_leaks(s, T=None):
         if val is None or opp < min_opp:
             return
         if val < lo:
-            leaks.append({"level": "leak", "stat": name, "value": val, "target": f"{lo}-{hi}", "text": low_msg})
+            leaks.append({"level": "leak", "stat": name, "value": val, "target": f"{num(lo)}–{num(hi)}", "text": low_msg})
         elif val > hi:
-            leaks.append({"level": "leak", "stat": name, "value": val, "target": f"{lo}-{hi}", "text": high_msg})
+            leaks.append({"level": "leak", "stat": name, "value": val, "target": f"{num(lo)}–{num(hi)}", "text": high_msg})
 
     chk("vpip", n, 30, "Hände gespielt", "Vor dem Flop zu vorsichtig: Du legst zu viele spielbare Hände weg.",
         "Vor dem Flop zu locker: Du spielst zu oft schwache Hände.")
@@ -516,7 +519,7 @@ def find_leaks(s, T=None):
         "Du erhöhst vor dem Flop zu oft.")
     if s["vpip"] is not None and s["pfr"] is not None and s["vpip"] - s["pfr"] > T["gap"]:
         leaks.append({"level": "leak", "stat": "Nur mitgegangen", "value": round(s["vpip"] - s["pfr"], 1),
-                      "target": f"<={T['gap']}", "text": "Vor dem Flop zu brav: zu oft nur mitgehen statt erhöhen."})
+                      "target": f"höchstens {T['gap']}", "text": "Vor dem Flop zu brav: zu oft nur mitgehen statt erhöhen."})
     chk("three_bet", s["three_bet_opp"], 15, "Nachgesteigert", "Du steigerst selten nach: tu es mit starken Händen und ab und zu als Bluff.",
         "Du steigerst zu oft nach.")
     chk("fold_to_3bet", s["faced_3bet"], 10, "Nach Nachsteigern gepasst", "Du gibst nach Nachsteigern zu selten auf.",
