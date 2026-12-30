@@ -65,6 +65,8 @@ def preflop(hand, pos, n_players, sit, opener_pos, n_limp, rec_act):
             return result(note="Ausnahme: Nach so vielen Erhöhungen passt du besser.")
         also = " Passen wie in der Regel ist auch in Ordnung." if edge else ""
         return result(note=f"Ausnahme: {_why_more(hand, pos, sit)}.{also}")
+    if pos == "SB" and sit == "limped" and edge:  # no rule marked: the fourth one says not to just call
+        return result(note="Ausnahme: Im Small Blind gegen bloße Mitgeher ist bei dieser Hand alles in Ordnung, auch nur mitgehen.")
     word = seat_word(pos, n_players, unopened).split(" (")[0]
     rule, says = opening_rule(hand, word, unopened)
     if pos == "BB":

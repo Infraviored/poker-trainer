@@ -279,6 +279,13 @@ def preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=None, positions=N
         out = r("close", f"Beides ist in Ordnung: {move} oder Passen. " + (numbers or "Die Hand liegt genau an der Grenze."))
         return {**out, "explain": []}
 
+    # small blind behind limpers with a hand at the edge: folding, completing and raising are all fine
+    if edge and spot[0] == "SB" and sit == "limped":
+        if chosen != "raise" or 2.0 <= (d.get("to") or 0) / bb <= 4.5 + n_limp:
+            out = r("close", "Alles ist in Ordnung: Mitgehen, Erhöhen oder Passen. "
+                             "Mitgehen kostet nur den halben Preis, Erhöhen ist Geschmackssache.")
+            return {**out, "explain": []}
+
     # edge of the chart: the other answer is fine too (not a limp, an outsized raise or a call far too dear)
     if edge and chosen != rec_act:
         if chosen == "fold" and rec_act in ("raise", "call"):

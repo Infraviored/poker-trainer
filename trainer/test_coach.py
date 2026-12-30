@@ -4,6 +4,7 @@ import random
 import tempfile
 
 from .walk import shown_pot
+from . import basics
 from .ranges import recommend
 from .coach import _effective_pot, _range_of, _why_move, estimate_equity, postflop, preflop
 from .cards import card, hand_words, num
@@ -87,6 +88,23 @@ for hand, pos, chosen, to in (("AA", "UTG", "fold", None), ("72o", "UTG", "raise
                               ("A4s", "UTG", "call", None)):
     c = _pre(hand, pos, chosen, to)
     assert c["verdict"] in ("minor", "major"), (hand, pos, chosen, c)
+
+# small blind behind a limper with an edge hand: all three are fine, and no memory rule speaks against it
+def _sb(hand, chosen, pos="SB", sit="limped", to=None):
+    d = {"n_action": 0, "pot": 250, "to_call": 50, "current_bet": 100, "stack": 9950, "street_invested": 50, "to": to}
+    return preflop(hand, d, chosen, recommend(hand, pos, sit, None, 1)[0], sit, 1, 100, hero_pos=pos, n_players=8)
+
+
+for hand in ("A8o", "A7o"):
+    for chosen, to in (("fold", None), ("call", None), ("raise", 400)):
+        c = _sb(hand, chosen, to=to)
+        assert c["verdict"] == "close" and c["best"] is None and "halben Preis" in c["why"], (hand, chosen, c)
+    rule = basics.preflop(hand, "SB", 8, "limped", None, 1, recommend(hand, "SB", "limped", None, 1)[0])
+    assert rule["hit"] is None and "mitgehen" in rule["note"], rule
+assert _sb("A8o", "raise", to=10000)["verdict"] != "close"  # a shove is not a matter of taste
+assert _sb("AKo", "call")["verdict"] == "major" and _sb("72o", "call")["verdict"] == "major"  # core and junk
+assert _sb("A8o", "call", pos="CO")["verdict"] == "major"  # other seats as before
+assert _sb("A4o", "call", sit="rfi")["verdict"] != "close"  # nobody limped: as before
 
 # a bot that bets every street late is strong; a thin call there is not green
 _board = [card(c) for c in ("Kd", "8s", "4c", "2h", "9d")]
