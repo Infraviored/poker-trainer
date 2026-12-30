@@ -2,7 +2,7 @@
 import random
 from collections import Counter, defaultdict
 from math import comb
-from . import ranges
+from . import coach as live, ranges
 from .bots import HAND_RANK
 from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, pretty
 
@@ -62,31 +62,27 @@ def review_hand(rec):
             sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
             rec_act, label = ranges.recommend(hand, hero["position"], sit, opener_pos, n_limp)
             out.update({"situation": sit, "recommended": rec_act, "chart": label})
-            verdict, text = _grade_preflop(chosen, rec_act, sit, d, bb)
+            simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb)
             out["math"] = _math_preflop(d, hero, hand, sit, opener_pos, n_limp, rec_act, label, bb)
-            if chosen == "raise" and d.get("to") and verdict == "ok":
-                size_bb = d["to"] / bb
-                if sit in ("rfi", "limped") and (size_bb < 2.0 or size_bb > 4.5 + n_limp):
-                    verdict, text = "minor", f"open size {size_bb:.1f}bb unusual (2-3bb standard)"
-                elif sit == "vs_open" and d["current_bet"] and not (2.2 <= d["to"] / d["current_bet"] <= 4.5):
-                    verdict, text = "minor", f"3bet size {d['to']/d['current_bet']:.1f}x open (3-4x standard)"
         else:
             vill = [v["cards"] for v in d["villains"]]
             eq_known = equity(hero["cards"], vill, d["board"], n=400, rng=_rng)
             eq_rand = equity_vs_random(hero["cards"], d["board"], n_opp=min(len(vill), 2), n=300, rng=_rng)
             made = describe(eval7(hero["cards"] + d["board"]))
             out.update({"eq_known": round(eq_known, 3), "eq_random": round(eq_rand, 3), "made": made})
-            verdict, text = _grade_postflop(chosen, d, eq_known, eq_rand, pot_odds, bb)
+            simple = live.postflop(hero["cards"], d, chosen, rec["actions"], bb)
             out["math"] = _math_postflop(d, hero, eq_known, eq_rand, pot_odds, bb)
+        verdict, text = simple["verdict"], simple["why"]
+        out["simple"] = simple
         out["verdict"] = verdict
         out["text"] = text
         if verdict == "major":
             majors += 1
-            tags.append(text.split(":")[0])
+            tags.append(simple["tag"] or "Fehler")
         elif verdict == "minor":
             minors += 1
         decisions.append(out)
-    summary = "clean hand" if majors == 0 else f"{majors} mistake{'s' if majors > 1 else ''}: " + "; ".join(tags)
+    summary = "Keine groben Fehler" if majors == 0 else f"{majors} grobe{'r' if majors == 1 else ''} Fehler"
     return {
         "hand": hand, "position": hero["position"], "net_bb": _bb(hero["net"], bb),
         "decisions": decisions, "n_mistakes": majors, "n_minor": minors, "summary": summary,
@@ -256,82 +252,6 @@ def _math_postflop(d, hero, eq_known, eq_rand, pot_odds, bb):
             elif eq_known < 0.3:
                 L.append(f"With {_p(eq_known)} equity you can only win by bluffing; checking keeps the pot small")
     return L
-
-
-def _grade_preflop(chosen, rec_act, sit, d, bb):
-    if chosen == rec_act:
-        return "ok", f"matches chart ({rec_act})"
-    if chosen == "check" and rec_act == "fold":
-        return "ok", "free check"
-    if rec_act == "fold":
-        if chosen in ("call", "raise"):
-            return "major", f"too loose: {chosen} with hand outside chart (fold)"
-        return "ok", "fold"
-    if rec_act == "raise":
-        if chosen == "fold":
-            return "major", f"too tight: folded a hand the chart {'opens' if sit in ('rfi', 'limped') else 'raises'}"
-        if chosen == "call":
-            if sit in ("rfi", "limped"):
-                return "major", "limp: open-limping instead of raising"
-            return "minor", "passive: called where chart 3bets/4bets"
-        if chosen == "check":
-            return "minor", "passive: checked where chart raises"
-    if rec_act == "call":
-        if chosen == "fold":
-            return "major", "too tight: folded a hand the chart calls"
-        if chosen == "raise":
-            return "minor", "aggressive: raised where chart calls (acceptable mix)"
-    if rec_act == "check":
-        if chosen == "raise":
-            return "minor", "raised where chart checks"
-        if chosen == "fold":
-            return "major", "folded instead of free check"
-    return "ok", ""
-
-
-def _grade_postflop(chosen, d, eq_known, eq_rand, pot_odds, bb):
-    pot = d["pot"]
-    tc = d["to_call"]
-    multiway = d["n_in_hand"] > 2
-    if tc > 0:
-        ev_call = eq_known * (pot + tc) - tc
-        evs = f"EV(call)={ev_call/bb:+.1f}bb, equity {eq_known:.0%} vs needed {pot_odds:.0%}"
-        if chosen == "fold":
-            if eq_known > pot_odds + 0.12:
-                sev = "major" if eq_known > 0.45 else "minor"
-                return sev, f"bad fold: {evs}"
-            if eq_rand > pot_odds + 0.25 and eq_known > pot_odds:
-                return "minor", f"tight fold: {evs}"
-            return "ok", f"fold fine: {evs}"
-        if chosen == "call":
-            if eq_known < pot_odds - 0.08:
-                sev = "major" if eq_known < pot_odds - 0.18 else "minor"
-                return sev, f"bad call: {evs}"
-            if eq_known > 0.8 and d["street"] != "river":
-                return "minor", f"passive: just called with {eq_known:.0%} equity; raise for value. {evs}"
-            return "ok", f"call fine: {evs}"
-        if chosen == "raise":
-            if eq_known < 0.22 and multiway:
-                return "minor", f"bluff-raise multiway with {eq_known:.0%}. {evs}"
-            if eq_known < 0.30:
-                return "note", f"bluff-raise with {eq_known:.0%} (fine if villain can fold). {evs}"
-            return "ok", f"raise: {evs}"
-    else:
-        if chosen == "check":
-            if eq_known > 0.82:
-                sev = "minor" if d["street"] != "river" else "major"
-                return sev, f"missed value: checked with {eq_known:.0%} equity"
-            return "ok", f"check with {eq_known:.0%} equity (vs random {eq_rand:.0%})"
-        if chosen == "raise":
-            size = (d["to"] or 0) / pot if pot else 0
-            if eq_known < 0.2 and multiway:
-                return "minor", f"bluff multiway with {eq_known:.0%} equity"
-            if eq_known < 0.3:
-                return "note", f"bluff {size:.0%} pot with {eq_known:.0%} equity"
-            if size > 1.6:
-                return "minor", f"overbet {size:.0%} pot with {eq_known:.0%} equity"
-            return "ok", f"bet {size:.0%} pot with {eq_known:.0%} equity"
-    return "ok", ""
 
 
 # ----------------------------------------------------------------- stats

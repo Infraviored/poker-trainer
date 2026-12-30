@@ -111,9 +111,11 @@
       const hero = r.seats[0];
       const winners = r.winners.map(i => r.seats[i]);
       const how = winners.map(w => `${w.name}${w.hand_name ? " · " + w.hand_name : ""}`).join(", ");
-      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Showdown: " : ""}${how} win${winners.length > 1 ? "" : "s"}</div><div class="tap mobile-only">Tap for review ↓</div>`;
+      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Showdown: " : ""}${how} win${winners.length > 1 ? "" : "s"}</div><div class="tap mobile-only">Antippen für Rückblick ↓</div>`;
       banner.classList.remove("hidden");
     } else banner.classList.add("hidden");
+
+    renderCoach(st.coach);
 
     // log
     renderLog(st);
@@ -252,26 +254,40 @@
   }
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
+  // ------------------------------------------------------------ instant verdict
+  const WORD = { ok: "Gut", note: "Okay", minor: "Geht besser", major: "Fehler" };
+  const ACT = { fold: "Fold", check: "Check", call: "Call", raise: "Raise" };
+  const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
+  let coachOpen = false;
+  const factsHTML = (f) => `<table class="facts">${f.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
+  function renderCoach(c) {
+    const box = $("#coachbox");
+    if (!c) { box.className = "empty"; box.innerHTML = "Nach jedem Zug steht hier, ob er gut war."; return; }
+    box.className = c.verdict;
+    box.innerHTML = `<div class="c-head"><b>${WORD[c.verdict]}</b><span>${ACT[c.chosen]} · ${STREET[c.street]}</span><button id="c-more" class="mini">${coachOpen ? "Weniger" : "Mehr"}</button></div>
+      <div class="c-why">${esc(c.why)}</div>${c.best ? `<div class="c-best">Besser: <b>${esc(c.best)}</b></div>` : ""}${coachOpen ? factsHTML(c.facts) : ""}`;
+    $("#c-more").onclick = () => { coachOpen = !coachOpen; renderCoach(c); };
+  }
+
   // ------------------------------------------------------------ review
   function decisionHTML(d) {
-    const choice = d.chosen === "raise" ? (d.street !== "preflop" && d.pot_bb && !d.to_call_bb ? `bet ${d.to_bb}bb` : `raise to ${d.to_bb}bb`) : d.chosen;
-    const rec = d.recommended ? `<span class="arrow">→ chart:</span> ${d.recommended}` : "";
-    const eq = d.eq_known !== undefined ? `<div class="eq">${d.made} · equity ${Math.round(d.eq_known * 100)}% vs actual hands, ${Math.round(d.eq_random * 100)}% vs random${d.pot_odds ? ` · pot odds ${Math.round(d.pot_odds * 100)}%` : ""}</div>` : "";
-    const math = d.math && d.math.length ? `<div class="math"><div class="mh">Math</div>${d.math.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : "";
+    const s = d.simple;
+    if (!s) return `<div class="dec ${d.verdict}"><b>${STREET[d.street]}</b>: ${esc(d.text)}</div>`;
+    const math = d.math && d.math.length ? `<div class="math">${d.math.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : "";
     return `<div class="dec ${d.verdict}">
-      <div class="top"><span><b>${d.street}</b> ${d.board ? mini(d.board.split(" ")) : ""}</span><span>pot ${d.pot_bb}bb${d.to_call_bb ? ` · to call ${d.to_call_bb}bb` : ""} · ${d.n_in_hand} players</span></div>
-      <div class="choice"><span class="badge ${d.verdict}">${d.verdict}</span> &nbsp;<b>${choice}</b> ${rec}</div>
-      <div class="text">${d.text}${d.chart ? ` <span class="muted">(${d.chart})</span>` : ""}</div>${eq}${math}</div>`;
+      <div class="top"><span><b>${STREET[d.street]}</b> ${d.board ? mini(d.board.split(" ")) : ""}</span><span>${ACT[d.chosen]}</span></div>
+      <div class="choice"><span class="badge ${d.verdict}">${WORD[d.verdict]}</span> ${esc(s.why)}</div>
+      ${s.best ? `<div class="text">Besser: <b>${esc(s.best)}</b></div>` : ""}
+      <details><summary>Zahlen</summary>${factsHTML(s.facts)}${math ? `<details><summary>Profi-Rechnung (Englisch, mit echten Gegnerkarten)</summary>${math}</details>` : ""}</details></div>`;
   }
   function renderReview(rv, handId, extra) {
     const net = rv.net_bb;
     $("#tab-review").innerHTML = `
       <div class="rv-head"><span class="hand">${rv.hand} <span class="muted">${rv.position}</span></span><span class="num ${net >= 0 ? "pos" : "neg"}" style="font-size:18px;font-weight:700">${sign(net)} bb</span></div>
-      <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${rv.summary}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} minor</span>` : ""}</div>
+      <div class="summary ${rv.n_mistakes ? "bad" : "good"}">${handId ? `<span class="muted">#${handId} · </span>` : ""}${rv.summary}${rv.n_minor ? ` <span class="muted">· ${rv.n_minor} Kleinigkeit${rv.n_minor > 1 ? "en" : ""}</span>` : ""}</div>
       ${extra || ""}
-      ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">No decisions (hand ended before you acted).</p>'}
-      ${rv.decisions.length ? '<p class="muted" style="font-size:11.5px">Each decision shows the full calculation. <a href="#" id="gloss-link">What do pot odds, EV, outs, MDF mean?</a></p>' : ""}`;
-    const gl = $("#gloss-link"); if (gl) gl.onclick = (e) => { e.preventDefault(); $("#help").classList.remove("hidden"); $("#glossary").scrollIntoView(); };
+      ${rv.decisions.length ? rv.decisions.map(decisionHTML).join("") : '<p class="muted">Du musstest nichts entscheiden.</p>'}
+      `;
   }
 
   // ------------------------------------------------------------ stats
@@ -344,7 +360,7 @@
   // ------------------------------------------------------------ my hands (single-file build: encrypted snapshot of the owner's hands)
   function myHandsHTML() {
     const PT = window.PT || {}, snap = PT.snapshot;
-    if (!snap) return `<div class="muted">No hand snapshot is published with this copy.</div>`;
+    if (!snap) return "";
     const status = PT.hasKey && PT.hasKey() ? `<div>Key saved on this device. ${PT.lastSync ? esc(PT.lastSync) : "Synced."}</div><div class="set" style="margin-top:6px"><button id="mh-sync" class="mini">Sync again</button><button id="mh-forget" class="mini">Forget key on this device</button></div>`
       : `<div>Enter the owner's key to pull them into this browser (merged with whatever is here).</div><div class="set" style="margin-top:6px"><input type="text" id="mh-key" placeholder="key" autocomplete="off" style="width:200px;font:inherit;background:#0f1218;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px"><button id="mh-unlock" class="mini">Unlock</button></div>`;
     return `<div>Snapshot published with this page: <b>${snap.hands} hands</b>, built ${esc((snap.built || "").slice(0, 16).replace("T", " "))}.</div>${status}${PT.lastError ? `<div style="color:var(--major);margin-top:4px">${esc(PT.lastError)}</div>` : ""}`;
@@ -392,7 +408,7 @@
         ${S.read && S.read.hands >= 8 ? `<div class="muted" style="margin-top:4px">${S.read.hands} hands watched · VPIP ${Math.round(S.read.vpip * 100)}% · PFR ${Math.round(S.read.pfr * 100)}% · 3-bet ${Math.round(S.read.three_bet * 100)}% · fold to c-bet ${Math.round(S.read.fold_cbet * 100)}% · WTSD ${Math.round(S.read.wtsd * 100)}%</div>` : ""}</div>
       <p class="muted" style="font-size:12px">Bots adapt: they bluff a folder more, value-bet a caller thinner, defend wider against a frequent 3-bettor, and call down a maniac lighter. They also read each other. Resets with a new table.</p>
       <button id="cfg-apply">Start new table</button>
-      ${window.PT_STANDALONE ? `<h3>My hands (owner only)</h3><div class="read" id="myhands">${myHandsHTML()}</div>` : ""}
+      ${window.PT_STANDALONE && window.PT.snapshot ? `<h3>My hands (owner only)</h3><div class="read" id="myhands">${myHandsHTML()}</div>` : ""}
       ${S.lan_urls && S.lan_urls.length ? `<h3>Play on your phone</h3><p class="muted" style="font-size:12px">Same Wi-Fi: open ${S.lan_urls.map(u => `<b style="color:var(--text)">${esc(u)}</b>`).join(" or ")} in the phone's browser. Same table, same hand database as here.</p>` : ""}
       <h3>Data</h3>
       <div class="set"><button id="cfg-export">Export all hands (JSON)</button><button id="cfg-clear" class="danger">Delete all stored hands</button></div>

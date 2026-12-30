@@ -65,7 +65,7 @@ def build_snapshot():
     return manifest
 
 PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/"
-PY_FILES = ["__init__.py", "cards.py", "ranges.py", "bots.py", "game.py", "analysis.py", "db.py", "server.py", "hand_order.json"]
+PY_FILES = ["__init__.py", "cards.py", "ranges.py", "bots.py", "game.py", "coach.py", "analysis.py", "db.py", "server.py", "hand_order.json"]
 
 
 def read(*parts):
