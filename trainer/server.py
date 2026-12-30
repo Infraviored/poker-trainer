@@ -51,6 +51,7 @@ class App:
         self.rng = random.Random()
         self.game = None
         self.last_review = None
+        self.last_coach = None
         self.last_hand_id = None
         self.session_start = time.time()
         self.session_hands = 0
@@ -96,6 +97,7 @@ class App:
         self.notices = []
         self.last_review = None
         self.last_hand_id = None
+        self.last_coach = None
         self._deal()
 
     def _buyin(self):
@@ -105,6 +107,7 @@ class App:
         g = self.game
         buyin = self._buyin()
         self.notices = []
+        self.last_coach = None
         if self.cfg["mode"] == "practice":
             g.new_hand(reset_stacks=buyin)
         else:
@@ -162,10 +165,21 @@ class App:
         if kind == "raise":
             to = int(max(legal["min_raise_to"], min(legal["max_raise_to"], int(to or 0))))
         g.record_hero_choice(kind, to if kind == "raise" else None)
+        self.last_coach = self._coach_now()  # before the bots move on
         g.act(0, kind, to)
         if g.over:
             self._finish()
         return self.state()
+
+    def _coach_now(self):
+        """Verdict for the decision just made, without any opponent card in it."""
+        g = self.game
+        d = g.hero_decisions[-1]
+        rec = {"bb": g.bb, "actions": list(g.actions), "hero_decisions": [d],
+               "seats": [{"idx": s.idx, "is_hero": s.is_hero, "position": s.position,
+                          "cards": list(s.cards), "net": 0} for s in g.seats]}
+        out = review_hand(rec)["decisions"][0]
+        return {**out["simple"], "chosen": out["chosen"], "street": out["street"]}
 
     def next_hand(self):
         if not self.game.over:
@@ -177,6 +191,7 @@ class App:
         g = self.game
         st = g.state(reveal_all=self.cfg["reveal_all"])
         st["cfg"] = self.cfg
+        st["coach"] = self.last_coach
         st["styles"] = {k: {"label": v["label"], **STYLE_INFO[k]} for k, v in STYLES.items()}
         st["knobs"] = KNOBS
         st["style_defaults"] = {k: {kn["key"]: v[kn["key"]] for kn in KNOBS} for k, v in STYLES.items()}
