@@ -6,6 +6,7 @@ import argparse
 import copy
 import json
 import os
+import pickle
 import random
 import threading
 import time
@@ -16,7 +17,7 @@ from . import coach, ranges, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import review_hand, aggregate, hand_flags
-from .cards import hand_class
+from .cards import hand_class, num
 from .db import DB
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -46,6 +47,11 @@ DEFAULT_CFG = {
 BOT_REBUY_BELOW_BB = 20
 
 
+# what has to survive a reload of the page (Android drops background tabs)
+SESSION_KEYS = ("cfg", "game", "memory", "last_review", "last_coach", "last_hand_id", "replace_id", "session_start",
+                "session_hands", "session_net", "session_buyins", "session_topups", "notices", "undo_stack")
+
+
 class App:
     def __init__(self, db_path):
         self.db = DB(db_path)
@@ -60,7 +66,33 @@ class App:
         self.session_hands = 0
         self.session_net = 0
         self.lan_urls = []  # set by main() when serving on all interfaces
-        self.new_table(self.cfg)
+        self.replace_id = None
+        self.session_file = None if db_path == ":memory:" else db_path + ".session"
+        if not self.load_session():
+            self.new_table(self.cfg)
+            self.save_session()
+
+    def save_session(self):
+        if not self.session_file:
+            return
+        with open(self.session_file + ".tmp", "wb") as f:
+            pickle.dump({k: getattr(self, k) for k in SESSION_KEYS}, f)
+        os.replace(self.session_file + ".tmp", self.session_file)
+
+    def load_session(self):
+        if not self.session_file or not os.path.exists(self.session_file):
+            return False
+        try:  # our own file; one written by an older version may no longer fit, then start fresh
+            with open(self.session_file, "rb") as f:
+                data = pickle.load(f)
+            for k in SESSION_KEYS:
+                setattr(self, k, data[k])
+            self.rng = self.game.rng
+            self.state()
+            return True
+        except Exception:  # noqa
+            self.replace_id = None
+            return False
 
     # ------------------------------------------------------------ table
     def new_table(self, cfg):
@@ -108,6 +140,7 @@ class App:
 
     def _deal(self):
         self.undo_stack = []
+        self.replace_id = None
         g = self.game
         buyin = self._buyin()
         self.notices = []
@@ -140,13 +173,14 @@ class App:
             raise ValueError("Dein Stapel ist schon voll")
         hero.stack += add
         self.session_topups += 1
-        self.notices = [f"Aufgefüllt: +{add / g.bb:.1f} bb auf {hero.stack / g.bb:.1f} bb"]
+        self.notices = [f"Aufgefüllt: +{num(add / g.bb)} bb auf {num(hero.stack / g.bb)} bb"]
         return self.state()
 
     def _finish(self):
         rec = self.game.record
         self.last_review = review_hand(rec)
-        self.last_hand_id = self.db.save_hand(rec, self.last_review)
+        self.last_hand_id = self.db.save_hand(rec, self.last_review, self.replace_id)
+        self.replace_id = None
         self.memory.observe(hand_flags(rec), rec)
         hero = rec["seats"][0]
         self.session_hands += 1
@@ -184,9 +218,12 @@ class App:
 
     def undo(self):
         """Back to the hero's previous decision in this hand: same cards, same bots, same dice.
-        A hand already finished stays stored; the replay is stored as another one."""
+        A finished hand is taken out again, so one deal counts once and keeps its number."""
         if not self.undo_stack:
             raise ValueError("Es gibt nichts zurückzunehmen")
+        if self.game.over and self.last_hand_id:
+            self.db.delete(self.last_hand_id)
+            self.replace_id, self.last_hand_id, self.last_review = self.last_hand_id, None, None
         self.game, self.memory, self.last_coach, self.session_hands, self.session_net = self.undo_stack.pop()
         self.rng = self.game.rng
         self.notices = []
@@ -217,6 +254,8 @@ class App:
         g = self.game
         st = g.state(reveal_all=self.cfg["reveal_all"])
         st["cfg"] = self.cfg
+        # the same number as in the history
+        st["hand_no"] = self.last_hand_id if g.over and self.last_hand_id else self.replace_id or self.db.next_id()
         st["coach"] = self.last_coach
         st["can_undo"] = bool(self.undo_stack)
         st["styles"] = {k: {"label": v["label"], **STYLE_INFO[k]} for k, v in STYLES.items()}
@@ -292,21 +331,26 @@ def dispatch(app, method, url, body=None):
             return 404, {"error": "not found"}
         if method == "POST":
             with app.lock:
-                if path == "/api/act":
-                    return 200, app.act(body.get("action"), body.get("to", 0))
-                if path == "/api/undo":
-                    return 200, app.undo()
-                if path == "/api/next":
-                    return 200, app.next_hand()
-                if path == "/api/topup":
-                    return 200, app.topup()
-                if path == "/api/new_table":
-                    app.new_table(body)
-                    return 200, app.state()
                 if path == "/api/clear":
                     app.db.clear()
+                    app.last_hand_id = app.replace_id = app.last_review = None
+                    app.save_session()
                     return 200, {"ok": True}
-            return 404, {"error": "unknown endpoint"}
+                if path == "/api/act":
+                    st = app.act(body.get("action"), body.get("to", 0))
+                elif path == "/api/undo":
+                    st = app.undo()
+                elif path == "/api/next":
+                    st = app.next_hand()
+                elif path == "/api/topup":
+                    st = app.topup()
+                elif path == "/api/new_table":
+                    app.new_table(body)
+                    st = app.state()
+                else:
+                    return 404, {"error": "unknown endpoint"}
+                app.save_session()
+                return 200, st
         return 405, {"error": "method not allowed"}
     except ValueError as e:
         return 400, {"error": str(e)}

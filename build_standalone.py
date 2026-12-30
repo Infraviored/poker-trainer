@@ -196,6 +196,7 @@ def handle(method, url, body):
         py.runPython("app.db.conn.close()");
         py.FS.writeFile("/data/hands.sqlite", b);
         try { py.FS.unlink("/data/hands.sqlite-journal"); } catch (e) {}
+        try { py.FS.unlink("/data/hands.sqlite.session"); } catch (e) {}
         py.runPython('app = App("/data/hands.sqlite")');
         scheduleSync();
       },

@@ -3,7 +3,7 @@ import random
 
 from . import coach
 from .bots import HAND_RANK, STYLES
-from .cards import card_str, category, describe, equity, eval7, hand_class
+from .cards import card_str, category, describe, equity, eval7, hand_class, hand_words, num
 
 STREETS = ["preflop", "flop", "turn", "river"]
 STREET_DE = {"preflop": "Vor dem Flop", "flop": "Flop", "turn": "Turn", "river": "River"}
@@ -27,7 +27,7 @@ def localize(rec):
 
 
 def _bb(chips, bb):
-    return f"{round(chips / bb, 1):g} bb"
+    return f"{num(chips / bb)} bb"
 
 
 def act_text(a, seat, bb):
@@ -122,7 +122,7 @@ def analyze(rec, review):
             made = _made(mine, board)
         else:
             cls = hand_class(*mine)
-            made = f"{cls}, Platz {HAND_RANK.get(cls, 168) + 1} von 169 Starthänden"
+            made = f"{hand_words(cls)} (Platz {HAND_RANK.get(cls, 168) + 1} von 169 Starthänden)"
         streets.append({
             "street": street, "label": STREET_DE[street], "board": [card_str(c) for c in board],
             "dealt": dealt, "after_exit": after,
@@ -140,7 +140,7 @@ def analyze(rec, review):
     else:
         end.append(f"Alle anderen haben gepasst, {names} {verb} ohne Aufdecken.")
     net = round(hero["net"] / bb, 1)
-    end.append("Dein Stapel bleibt gleich." if net == 0 else f"Für dich: {net:+g} bb.")
+    end.append("Dein Stapel bleibt gleich." if net == 0 else f"Für dich: {'+' if net > 0 else ''}{num(net)} bb.")
     if fold_street is not None:
         end.append(f"Du hast {'vor dem Flop' if fold_street == 0 else 'auf dem ' + STREET_DE[STREETS[fold_street]]} gepasst.")
         if len(full) == 5:

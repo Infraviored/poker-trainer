@@ -35,14 +35,14 @@ class DB:
         with self.conn:
             self.conn.executescript(SCHEMA)
 
-    def save_hand(self, rec, review):
+    def save_hand(self, rec, review, hid=None):
         from .cards import card_str, hand_class
         hero = next(s for s in rec["seats"] if s["is_hero"])
         with self.lock, self.conn:
             cur = self.conn.execute(
-                "INSERT INTO hands (ts,n_players,bb,button,board,showdown,street_reached,hero_position,"
-                "hero_cards,hero_class,hero_net,hero_won,raw,review) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (rec["ts"], rec["n_players"], rec["bb"], rec["button"],
+                "INSERT INTO hands (id,ts,n_players,bb,button,board,showdown,street_reached,hero_position,"
+                "hero_cards,hero_class,hero_net,hero_won,raw,review) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (hid, rec["ts"], rec["n_players"], rec["bb"], rec["button"],
                  " ".join(card_str(c) for c in rec["board"]), int(rec["showdown"]), rec["street_reached"],
                  hero["position"], " ".join(card_str(c) for c in hero["cards"]), hand_class(*hero["cards"]),
                  hero["net"], hero["won"], json.dumps(rec), json.dumps(review)))
@@ -57,6 +57,17 @@ class DB:
                 [(hid, a["n"], a["street"], a["seat"], a["type"], a["amount"], a["to"], a["pot_after"],
                   int(a["forced"])) for a in rec["actions"]])
         return hid
+
+    def delete(self, hid):
+        with self.lock, self.conn:
+            self.conn.execute("DELETE FROM actions WHERE hand_id=?", (hid,))
+            self.conn.execute("DELETE FROM seats WHERE hand_id=?", (hid,))
+            self.conn.execute("DELETE FROM hands WHERE id=?", (hid,))
+
+    def next_id(self):
+        with self.lock:
+            r = self.conn.execute("SELECT seq FROM sqlite_sequence WHERE name='hands'").fetchone()
+        return (r[0] if r else 0) + 1
 
     def list_hands(self, limit=100, offset=0):
         with self.lock:

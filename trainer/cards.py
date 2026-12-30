@@ -36,6 +36,31 @@ def pretty(c):
     return RANKS[c >> 2] + SUIT_SYMBOL[SUITS[c & 3]]
 
 
+def num(x, digits=1):
+    """German number: 2.5 -> '2,5', 3.0 -> '3'."""
+    s = f"{x:.{digits}f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return ("0" if s == "-0" else s).replace(".", ",")
+
+
+def percent(x):
+    return f"{100 * x:.0f} %"
+
+
+_WORD = {"A": "Ass", "K": "König", "Q": "Dame", "J": "Bube", "T": "10"}
+_PLURAL = {"A": "Asse", "K": "Könige", "Q": "Damen", "J": "Buben", "T": "Zehnen", "9": "Neunen", "8": "Achten",
+           "7": "Siebenen", "6": "Sechsen", "5": "Fünfen", "4": "Vieren", "3": "Dreien", "2": "Zweien"}
+
+
+def hand_words(cls):
+    """'T4o' -> '10 und 4, verschiedene Farben'."""
+    if len(cls) == 2:
+        return f"zwei {_PLURAL[cls[0]]}"
+    return (f"{_WORD.get(cls[0], cls[0])} und {_WORD.get(cls[1], cls[1])}, "
+            + ("gleiche Farbe" if cls[2] == "s" else "verschiedene Farben"))
+
+
 def hand_class(c1, c2):
     """169-class label: 'AKs', 'T9o', '77'."""
     r1, r2 = c1 >> 2, c2 >> 2

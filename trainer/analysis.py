@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from math import comb
 from . import coach as live, ranges
 from .bots import HAND_RANK
-from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, pretty
+from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, num, pretty
 
 _rng = random.Random(12345)
 _PF_EQ = {}  # 169-class -> preflop equity vs one random hand (cached)
@@ -392,7 +392,7 @@ def profile(s):
     """One-line read of what kind of player the stats describe."""
     v, p, af, w = s["vpip"], s["pfr"], s["af"], s["wtsd"]
     if v is None or s["hands"] < 30:
-        return "noch zu wenige Hände"
+        return None
     p = p or 0
     loose = "loose" if v > 30 else "tight" if v < 18 else "medium"
     pre = "passive" if p < 0.55 * v else "aggressive"
@@ -402,7 +402,7 @@ def profile(s):
             ("tight", "aggressive"): "Solide (wenige Hände, oft erhöhen)", ("tight", "passive"): "Fels (wenige Hände, wenig Erhöhen)",
             ("medium", "aggressive"): "Ordentlicher Spieler", ("medium", "passive"): "Vorsichtiger Mitgeher"}[(loose, pre)]
     post_de = {"passive": "zurückhaltend", "aggressive": "aktiv", "very aggressive": "sehr aggressiv"}[post]
-    return f"{kind}: {v:.0f}% der Hände gespielt, {p:.0f}% davon erhöht; nach dem Flop {post_de}{sd}"
+    return f"{kind}: {v:.0f} % der Hände gespielt, {p:.0f} % davon erhöht; nach dem Flop {post_de}{sd}"
 
 
 def coach(s, T=None):
@@ -412,7 +412,7 @@ def coach(s, T=None):
     vs, fix = [], []
     n = s["hands"]
     if n < 30:
-        return {"profile": profile(s), "vs_you": [f"Erst {n} Hände: ab 30 gibt es eine Einschätzung, ab 300 werden die Zahlen verlässlich."], "fixes": []}
+        return {"profile": profile(s), "vs_you": [f"Noch zu wenige Hände für eine Einschätzung: erst {n}, ab 30 geht es, ab 300 werden die Zahlen verlässlich."], "fixes": []}
     tags = dict(s.get("top_mistakes", []))
     v, p, tb, f3, fcb, af, w, wsd, cb, ats = (s[k] for k in ("vpip", "pfr", "three_bet", "fold_to_3bet", "fold_to_cbet", "af", "wtsd", "wsd", "cbet", "ats"))
 
@@ -420,57 +420,57 @@ def coach(s, T=None):
         return T[key]
 
     if v is not None and v > band("vpip")[1]:
-        vs.append(f"Du spielst {v:.0f}% aller Hände (Ziel {band('vpip')[0]}-{band('vpip')[1]}). Darunter sind viele schwache, deshalb setzen die Gegner öfter gegen dich und geben seltener auf.")
+        vs.append(f"Du spielst {v:.0f} % aller Hände (Ziel {band('vpip')[0]}–{band('vpip')[1]}). Darunter sind viele schwache, deshalb setzen die Gegner öfter gegen dich und geben seltener auf.")
         fix.append(f"Spiel vor dem Flop weniger Hände, vor allem in früher Position. {tags.get('too loose', 0)} Züge waren zu locker. Jede schwache Hand, die du weglegst, spart Geld.")
     elif v is not None and v < band("vpip")[0]:
-        vs.append(f"Du spielst nur {v:.0f}% der Hände: Die Gegner klauen deine Blinds und passen, wenn du erhöhst (du hast dann ja immer etwas).")
+        vs.append(f"Du spielst nur {v:.0f} % der Hände: Die Gegner klauen deine Blinds und passen, wenn du erhöhst (du hast dann ja immer etwas).")
         fix.append("Erhöhe in den letzten Positionen (CO, BTN, SB) mit mehr Händen und verteidige den Big Blind gegen kleine Erhöhungen.")
     if v is not None and p is not None and v - p > T["gap"]:
         vs.append(f"Du gehst oft nur mit ({v - p:.0f} Punkte Abstand zwischen gespielt und erhöht). Gegner erhöhen dann, setzen auf dem Flop nach und holen sich den Pot.")
         fix.append(f"Erhöhen oder passen, nicht nur mitgehen ({tags.get('limp', 0)} Mal passiert). Wenn die Hand das Spielen wert ist, ist sie auch eine Erhöhung wert.")
     if tb is not None and s["three_bet_opp"] >= 15:
         if tb > band("three_bet")[1]:
-            vs.append(f"Du steigerst in {tb:.0f}% der Fälle nach. Die Gegner nehmen das nicht mehr ernst und halten dagegen.")
+            vs.append(f"Du steigerst in {tb:.0f} % der Fälle nach. Die Gegner nehmen das nicht mehr ernst und halten dagegen.")
             fix.append("Steigere nur noch mit starken Händen nach (ab Buben-Paar, Ass-Dame gleiche Farbe, Ass-König), ab und zu mit einem kleinen Ass gleicher Farbe.")
         elif tb < band("three_bet")[0]:
-            vs.append(f"Du steigerst nur in {tb:.0f}% der Fälle nach: Gegner erhöhen sorglos und passen, sobald du doch nachsteigerst.")
+            vs.append(f"Du steigerst nur in {tb:.0f} % der Fälle nach: Gegner erhöhen sorglos und passen, sobald du doch nachsteigerst.")
             fix.append("Steigere öfter nach: mit starken Händen, und als Bluff mit kleinen Assen gleicher Farbe gegen späte Erhöhungen.")
     if f3 is not None and s["faced_3bet"] >= 10:
         if f3 < band("fold_to_3bet")[0]:
-            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du nur in {f3:.0f}% der Fälle. Du gehst also mit Händen mit, die oft nichts treffen.")
+            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du nur in {f3:.0f} % der Fälle. Du gehst also mit Händen mit, die oft nichts treffen.")
             fix.append("Gegen Nachsteigern: schwache Hände weglegen, mit Paaren und hohen Karten gleicher Farbe mitgehen, mit Damen-Paar oder besser noch einmal erhöhen.")
         elif f3 > band("fold_to_3bet")[1]:
-            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du in {f3:.0f}% der Fälle: Gegner können das mit allem tun und gewinnen.")
+            vs.append(f"Wird deine Erhöhung nachgesteigert, passt du in {f3:.0f} % der Fälle: Gegner können das mit allem tun und gewinnen.")
             fix.append("Gib seltener auf: mit Paaren ab 7, hohen Karten gleicher Farbe und Nachbarkarten gleicher Farbe mitgehen.")
     if fcb is not None and s["fcb_opp"] >= 15:
         if fcb > band("fold_to_cbet")[1]:
-            vs.append(f"Du passt auf dem Flop in {fcb:.0f}% der Fälle, wenn der Erhöher weitersetzt: Er braucht dafür gar keine Hand.")
+            vs.append(f"Du passt auf dem Flop in {fcb:.0f} % der Fälle, wenn der Erhöher weitersetzt: Er braucht dafür gar keine Hand.")
             fix.append("Geh auf dem Flop mit jedem Paar und jedem halben Blatt mit, manchmal auch mit zwei hohen Karten.")
         elif fcb < band("fold_to_cbet")[0]:
-            vs.append(f"Du passt auf dem Flop nur in {fcb:.0f}% der Fälle: Gegner bluffen nicht mehr und setzen nur noch Gutes, deine Aufrufe verlieren.")
+            vs.append(f"Du passt auf dem Flop nur in {fcb:.0f} % der Fälle: Gegner bluffen nicht mehr und setzen nur noch Gutes, deine Aufrufe verlieren.")
             fix.append("Leg kleine Paare und Nieten weg, wenn der Flop zum Erhöher passt; geh mit echten Paaren und halben Blättern mit.")
     if af is not None and s["saw_flop"] >= 20:
         if af < band("af")[0]:
-            vs.append(f"Aggressivität {af}: Du gehst viel öfter mit, als du setzt oder erhöhst. Deine starken Hände gewinnen dadurch nur kleine Pötte.")
+            vs.append(f"Aggressivität {num(af, 2)}: Du gehst viel öfter mit, als du setzt oder erhöhst. Deine starken Hände gewinnen dadurch nur kleine Pötte.")
             fix.append("Setze deine guten Hände selbst: ab dem höchsten Paar in jeder Runde; erhöhe mit starken Händen, statt nur mitzugehen.")
         elif af > band("af")[1]:
-            vs.append(f"Aggressivität {af}: Du setzt und erhöhst so viel, dass Gegner dir Fallen stellen.")
+            vs.append(f"Aggressivität {num(af, 2)}: Du setzt und erhöhst so viel, dass Gegner dir Fallen stellen.")
             fix.append("Gib auf Turn und River öfter auf, wenn du nichts hast; checke mit mittleren Händen, damit der Pot klein bleibt.")
     if w is not None and s["saw_flop"] >= 20:
         if w > band("wtsd")[1]:
-            vs.append(f"Nach dem Flop gehst du in {w:.0f}% der Fälle bis zum Aufdecken (Ziel {band('wtsd')[0]}-{band('wtsd')[1]}): Gegner müssen dich nicht bluffen, du bezahlst auch so.")
+            vs.append(f"Nach dem Flop gehst du in {w:.0f} % der Fälle bis zum Aufdecken (Ziel {band('wtsd')[0]}–{band('wtsd')[1]}): Gegner müssen dich nicht bluffen, du bezahlst auch so.")
             fix.append(f"Passe auf Turn und River öfter, wenn ein ruhiger Spieler groß setzt: Fisch und Opa bluffen fast nie ({tags.get('bad call', 0)} Mal zu teuer mitgegangen).")
         elif w < band("wtsd")[0]:
-            vs.append(f"Du kommst nur in {w:.0f}% der Fälle bis zum Aufdecken: Gegner vertreiben dich durch Weitersetzen.")
+            vs.append(f"Du kommst nur in {w:.0f} % der Fälle bis zum Aufdecken: Gegner vertreiben dich durch Weitersetzen.")
             fix.append("Geh bei kleinen Einsätzen öfter mit, wenn du das höchste Paar oder ein gutes halbes Blatt hast.")
     if wsd is not None and s["saw_flop"] >= 20 and wsd < band("wsd")[0]:
-        vs.append(f"Beim Aufdecken gewinnst du nur in {wsd:.0f}% der Fälle: Du gehst mit geschlagenen Händen mit.")
+        vs.append(f"Beim Aufdecken gewinnst du nur in {wsd:.0f} % der Fälle: Du gehst mit geschlagenen Händen mit.")
         fix.append("Frag dich vor dem Mitgehen auf dem River: Welche schlechtere Hand würde so setzen? Gegen ruhige Spieler ein einzelnes Paar bei großem Einsatz weglegen.")
     if cb is not None and s["cbet_opp"] >= 15 and cb > band("cbet")[1]:
-        vs.append(f"Du setzt nach deiner Erhöhung auf {cb:.0f}% der Flops weiter: Gegen mehrere Gegner verbrennt das Geld.")
+        vs.append(f"Du setzt nach deiner Erhöhung auf {cb:.0f} % der Flops weiter: Gegen mehrere Gegner verbrennt das Geld.")
         fix.append("Checke manche Flops: bei mehreren Gegnern, wenn der Tisch nicht zu dir passt, oder wenn du zuerst dran bist.")
     if ats is not None and s["ats_opp"] >= 15 and ats < band("ats")[0]:
-        vs.append(f"Du holst dir die Blinds nur in {ats:.0f}% der Gelegenheiten (CO, BTN, SB).")
+        vs.append(f"Du holst dir die Blinds nur in {ats:.0f} % der Gelegenheiten (CO, BTN, SB).")
         fix.append("Haben alle gepasst, erhöhe am Button mit allen halbwegs brauchbaren Karten, besonders gegen Fels und Opa.")
     if not vs:
         vs.append("Keine große Lücke in den Zahlen: Ein guter Spieler würde normal spielen und auf einzelne Fehler warten.")

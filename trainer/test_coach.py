@@ -1,9 +1,10 @@
 """python3 -m trainer.test_coach : plays many hands through the API and checks the live verdict."""
 import json
 import random
+import tempfile
 
 from .coach import _connects, _effective_pot, _why_move, estimate_equity, postflop, preflop
-from .cards import card
+from .cards import card, hand_words, num
 from .server import App, dispatch
 from .walk import analyze, localize, replay
 
@@ -24,9 +25,9 @@ d_shove = {
 assert _effective_pot(d_shove, actions_shove) == 2000
 out_pf = preflop("AKo", {**d_shove, "street": "preflop"}, "call", "call", "vs_open", 0, 100,
                  actions=[{"street": "preflop", "seat": 1, "type": "raise", "amount": 5000, "forced": False}])
-assert dict(out_pf["facts"])["Nötige Gewinnchance"] == "33%", out_pf["facts"]
+assert dict(out_pf["facts"])["Nötige Gewinnchance"] == "33 %", out_pf["facts"]
 out_shove = postflop([card("7h"), card("4h")], d_shove, "call", actions_shove, 100)
-assert dict(out_shove["facts"])["Nötig zum Mitgehen"] == "33%", out_shove["facts"]
+assert dict(out_shove["facts"])["Nötig zum Mitgehen"] == "33 %", out_shove["facts"]
 
 # multiway side pot: villain A all-in for 500, villain B shoves 5000, hero has 1000
 actions_side = [
@@ -68,7 +69,7 @@ assert preflop("AA", {"n_action": 0, "pot": 150, "to_call": 100, "stack": 10000,
 raised = [{"street": "preflop", "seat": 1, "type": "raise", "amount": 250, "forced": False}]
 bb_call = {"street": "preflop", "n_action": 1, "pot": 400, "to_call": 150, "stack": 9900, "street_invested": 100, "villains": [{"seat": 1}]}
 a5 = preflop("A5o", bb_call, "call", "fold", "vs_open", 0, 100, actions=raised)
-assert a5["verdict"] == "note" and "27%" in a5["why"], a5
+assert a5["verdict"] == "note" and "27 %" in a5["why"], a5
 assert preflop("72o", bb_call, "call", "fold", "vs_open", 0, 100, actions=raised)["verdict"] == "major"
 
 app = App(":memory:")
@@ -101,7 +102,7 @@ thin = {**d_shove, "to_call": 1000, "pot": 6000, "n_action": 1}
 for hero_cards in (("Ah", "8c"), ("7h", "6h"), ("Ac", "2d"), ("9s", "9h")):
     o = postflop([card(c) for c in hero_cards], thin, "fold", actions_shove, 100)
     f = dict(o["facts"])
-    assert not ("Zu teuer" in o["why"] and int(f["Gewinnchance (geschätzt)"][:-1]) > int(f["Nötig zum Mitgehen"][:-1])), o
+    assert not ("Zu teuer" in o["why"] and int(f["Gewinnchance (geschätzt)"][:-2]) > int(f["Nötig zum Mitgehen"][:-2])), o
 
 # finished hands: German names (also for records stored with English ones), analysis and replay
 last = app.db.all_raw()
@@ -134,3 +135,27 @@ assert st["coach"]["vs_you"]
 for w in ("too loose", "too tight", "bad call", "you call", "preflop:", "hands:"):
     assert w not in json.dumps([st["coach"], st["leaks"], st["top_mistakes"]], ensure_ascii=False).lower(), w
 print("ok review, replay, German texts")
+
+# a shortfall is never rated "good", and numbers read German
+o = postflop([card("7h"), card("4h")], {**d_shove, "to_call": 1000, "pot": 2000}, "call", actions_shove, 100)
+if int(dict(o["facts"])["Gewinnchance (geschätzt)"][:-2]) < int(dict(o["facts"])["Nötig zum Mitgehen"][:-2]):
+    assert o["verdict"] != "ok", o
+assert num(2.5) == "2,5" and num(3.0) == "3" and num(100.0, 0) == "100" and hand_words("T4o") == "10 und 4, verschiedene Farben"
+
+# a reload keeps the running hand; undoing a finished hand takes it out and keeps its number
+with tempfile.TemporaryDirectory() as tmp:
+    path = tmp + "/h.sqlite"
+    a1 = App(path)
+    dispatch(a1, "POST", "/api/act", {"action": "call"})
+    s1, a2 = a1.state(), App(path)
+    s2 = a2.state()
+    assert [s1[k] for k in ("seats", "board", "pot", "hand_no", "coach", "over")] == [s2[k] for k in ("seats", "board", "pot", "hand_no", "coach", "over")]
+    while not a2.game.over:
+        dispatch(a2, "POST", "/api/act", {"action": "call"})
+    nr, count = a2.state()["hand_no"], a2.db.count()
+    st = dispatch(a2, "POST", "/api/undo", {})[1]
+    assert not st["over"] and st["hand_no"] == nr and a2.db.count() == count - 1 and st["review"] is None
+    while not a2.game.over:
+        dispatch(a2, "POST", "/api/act", {"action": "fold"})
+    assert a2.state()["hand_no"] == nr == a2.db.list_hands(1)[0]["id"] and a2.db.count() == count
+print("ok reload and undo")
