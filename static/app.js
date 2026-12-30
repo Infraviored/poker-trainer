@@ -66,7 +66,7 @@
       const ang = Math.PI / 2 + (2 * Math.PI * i) / n;
       const x = 50 + xr * Math.cos(ang), y = 50 + yr * Math.sin(ang);
       const el = document.createElement("div");
-      el.className = "seat" + (n >= 7 ? " compact" : "") + (s.is_hero ? " hero" : "") + (s.folded ? " folded" : "") + (st.to_act === i && !st.over ? " toact" : "") + (st.over && st.winners.includes(i) ? " winner" : "");
+      el.className = "seat" + (n >= 7 ? " compact" : "") + (s.is_hero ? " hero" : "") + (s.folded ? " folded" : "") + (st.over ? " shown" : "") + (st.to_act === i && !st.over ? " toact" : "") + (st.over && st.winners.includes(i) ? " winner" : "");
       el.style.left = x + "%"; el.style.top = y + "%";
       if (scale < 1) el.style.transform = `translate(-50%,-50%) scale(${scale.toFixed(2)})`;
       const net = st.over ? (s.won - s.invested) : null;
@@ -75,7 +75,7 @@
         ${net !== null && net !== 0 ? `<span class="net ${net > 0 ? "pos" : "neg"}">${sign(bb(net))}</span>` : ""}
         <div class="name">${s.name}</div>
         <div class="style">${st.styles && st.styles[s.style] ? st.styles[s.style].label : s.style}</div>
-        <div class="stack">${fmt(bb(s.stack), 1)} bb${s.allin ? " · ALL-IN" : ""}</div>
+        <div class="stack">${fmt(bb(s.stack), 1)} bb${s.allin && !st.over ? " · ALL-IN" : ""}</div>
         <div class="cards"></div>
         <div class="handname">${s.hand_name || ""}</div></div>`;
       const cs = el.querySelector(".cards");
@@ -97,6 +97,7 @@
     $("#btn-check").disabled = over || !legal;
     $("#btn-raise").disabled = over || !legal || !legal.raise;
     $("#btn-next").classList.toggle("hidden", !over);
+    ["#btn-fold", "#btn-check", "#btn-raise"].forEach(id => $(id).classList.toggle("hidden", over));
     $("#sizing").style.visibility = (over || !legal || !legal.raise) ? "hidden" : "visible";
     if (legal && !over) {
       $("#btn-check").innerHTML = legal.call ? `Call ${fmt(bb(legal.call_amount), 1)} <kbd>C</kbd>` : `Check <kbd>C</kbd>`;
@@ -111,7 +112,7 @@
       const hero = r.seats[0];
       const winners = r.winners.map(i => r.seats[i]);
       const how = winners.map(w => `${w.name}${w.hand_name ? " · " + w.hand_name : ""}`).join(", ");
-      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Showdown: " : ""}${how} win${winners.length > 1 ? "" : "s"}</div><div class="tap mobile-only">Antippen für Rückblick ↓</div>`;
+      banner.innerHTML = `<div class="big ${hero.net_bb >= 0 ? "num pos" : "num neg"}">${sign(hero.net_bb)} bb</div><div>${st.showdown ? "Showdown: " : ""}${how} gewinn${winners.length > 1 ? "en" : "t"}</div><div class="tap mobile-only">Antippen für Rückblick ↓</div>`;
       banner.classList.remove("hidden");
     } else banner.classList.add("hidden");
 
