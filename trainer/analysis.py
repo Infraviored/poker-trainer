@@ -3,7 +3,7 @@ import hashlib
 import random
 from collections import Counter, defaultdict
 from math import comb
-from . import coach as live, rangemodel, ranges
+from . import basics, coach as live, rangemodel, ranges
 from .bots import HAND_RANK
 from .walk import result_reason
 from .cards import equity, equity_vs_random, hand_class, card_str, describe, eval7, num, pretty
@@ -17,7 +17,7 @@ def _stamp(*files):
     return h.hexdigest()[:10]
 
 
-RULES = _stamp(live.__file__, ranges.__file__, rangemodel.__file__, rangemodel.TABLE_FILE)  # stored verdicts carrying another stamp were graded by other rules
+RULES = _stamp(live.__file__, basics.__file__, ranges.__file__, rangemodel.__file__, rangemodel.TABLE_FILE)  # stored verdicts carrying another stamp were graded by other rules
 _PF_EQ = {}  # 169-class -> preflop equity vs one random hand (cached)
 
 
@@ -54,12 +54,15 @@ def _grade(rec, d, hero, hand):
     bb, chosen = rec["bb"], d["chosen"]
     styles = {s["idx"]: s.get("bot") for s in rec["seats"]}
     if d["street"] != "preflop":
-        return live.postflop(hero["cards"], d, chosen, rec["actions"], bb, styles), None
+        simple = live.postflop(hero["cards"], d, chosen, rec["actions"], bb, styles)
+        simple["rules"] = basics.postflop(hero["cards"], d, hero["position"], rec["n_players"], simple, rec["actions"], bb, styles)
+        return simple, None
     sit, opener_pos, n_limp = _preflop_situation(rec, d, hero)
     rec_act, label = ranges.recommend(hand, ranges.chart_position(hero["position"], rec["n_players"]), sit, opener_pos, n_limp)
     simple = live.preflop(hand, d, chosen, rec_act, sit, n_limp, bb, actions=rec["actions"],
                           positions={s["idx"]: s["position"] for s in rec["seats"]},
                           hero_pos=hero["position"], opener_pos=opener_pos, styles=styles, n_players=rec["n_players"])
+    simple["rules"] = basics.preflop(hand, hero["position"], rec["n_players"], sit, opener_pos, n_limp, rec_act)
     return simple, (sit, opener_pos, n_limp, rec_act, label)
 
 

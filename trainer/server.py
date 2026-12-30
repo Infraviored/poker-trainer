@@ -13,7 +13,7 @@ import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-from . import coach, ranges, report, walk
+from . import basics, coach, ranges, report, walk
 from .game import Game, Seat
 from .bots import Bot, STYLES, STYLE_INFO, KNOBS, TableMemory, clean_overrides
 from .analysis import RULES, review_hand, regrade, aggregate, hand_flags
@@ -267,8 +267,10 @@ class App:
             simple = coach.preflop(hand, d, d["chosen"], rec_act, sit, n_limp, g.bb, actions=seen,
                                    positions={s.idx: s.position for s in g.seats},
                                    hero_pos=hero.position, opener_pos=opener_pos, styles=styles, n_players=n_dealt)
+            simple["rules"] = basics.preflop(hand, hero.position, n_dealt, sit, opener_pos, n_limp, rec_act)
         else:
             simple = coach.postflop(list(hero.cards), d, d["chosen"], seen, g.bb, styles)
+            simple["rules"] = basics.postflop(list(hero.cards), d, hero.position, g.record["n_players"], simple, seen, g.bb, styles)
         # the situation as it was at this moment: what "copy for an AI" hands on
         done = [{"is_hero": s.is_hero, "position": s.position, "name": s.name, "idx": s.idx} for s in g.seats]
         return {**simple, "chosen": d["chosen"], "street": d["street"],

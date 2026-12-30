@@ -51,6 +51,7 @@
     if (!info) return;
     const bot = S.cfg.bots[idx - 1];
     const tuned = bot && Object.keys(bot.params || {}).length;
+    $("#sheet").classList.remove("full");
     $("#sheet-title").textContent = s.name.startsWith(info.label) ? s.name : `${s.name}: ${info.label}`;
     $("#sheet-body").innerHTML = `<p class="c-exp">${esc(info.desc)}</p><h3>So spielt er</h3><ul>${info.acts.map(a => `<li>${esc(a)}</li>`).join("")}</ul><h3>So spielst du gegen ihn</h3><p class="c-exp">${esc(info.exploit)}</p>
       <p class="muted">${tuned ? "Diesen Platz hast du in den Einstellungen verändert, er kann davon abweichen. " : ""}Alle Gegner passen sich mit der Zeit etwas an deine Spielweise an.</p>`;
@@ -553,6 +554,29 @@
   document.querySelectorAll("#tabs button[data-tab]").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
   // ------------------------------------------------------------ instant verdict
+  // the standard rules, always the same words so they stick; trainer/basics.py says which one fits
+  function rulesHTML(r) {
+    const on = (id) => (r && r.hit === id ? ' class="on"' : "");
+    const top = r ? `<p class="r-seat">Du sitzt: ${esc(r.seat)}</p>${r.note ? `<p class="r-note">${esc(r.note)}</p>` : ""}` : "";
+    return `<div class="rules"><h3>Merkregeln</h3>${top}
+      <p><b>Vor dem Flop, wenn noch niemand erhöht hat:</b></p>
+      <ol><li${on("r1")}>Immer erhöhen: ein Paar ab 7; Ass mit König, Dame oder Bube; König mit Dame.</li>
+      <li${on("r2")}>Ab der Mitte auch: Ass mit 10; König mit Bube.</li>
+      <li${on("r3")}>Spät dran und alle vor dir haben gepasst: auch Ass mit 8 oder höher.</li>
+      <li${on("r4")}>Alles andere: passen. (Nicht nur mitgehen.)</li></ol>
+      <p${on("vs")}><b>Hat schon jemand erhöht:</b> nur mit Paar ab Bube oder Ass mit König weiterspielen.</p>
+      <p><b>Nach dem Flop:</b> <span${on("bet")}>hohes Paar oder besser → setzen.</span> <span${on("nothing")}>Nichts → checken, bei einem Einsatz passen.</span></p>
+      <p class="r-places"><b>Plätze:</b> Früh = die ersten zwei nach den beiden Pflichtzahlern. Mitte = die nächsten zwei. Spät = der Geber und der davor (auch der Small Blind, wenn alle gepasst haben).</p></div>`;
+  }
+  // "UTG: …" reads "Früh (UTG): …" in the sheet
+  function plainSeats(facts, r) {
+    if (!r || !facts) return facts;
+    // already in brackets: "(Small Blind, SB)" rather than brackets in brackets
+    const plain = (v) => String(v).replace(/(\()?(UTG\+1|UTG|MP|HJ|CO|BTN|SB|BB)(?![\w+])(\))?/g,
+      (all, open, p, close) => !r.words[p] ? all : open && close ? `(${r.words[p].split(" (")[0]}, ${p})` : `${open || ""}${r.words[p]}${close || ""}`);
+    return Array.isArray(facts) ? facts.map(([k, v]) => [k, k === "Lage" ? plain(v) : v])
+      : Object.fromEntries(Object.entries(facts).map(([k, v]) => [k, k === "Lage" ? plain(v) : v]));
+  }
   const WORD = { ok: "Gut", note: "Okay", minor: "Geht besser", major: "Fehler", close: "Knapp, beides in Ordnung" };
   const ACT = { fold: "Passen", check: "Checken", call: "Mitgehen", raise: "Erhöhen" };
   const STREET = { preflop: "Vor dem Flop", flop: "Flop", turn: "Turn", river: "River" };
@@ -577,7 +601,8 @@
   }
   function openVerdict(c, old) {
     $("#sheet-title").textContent = `${WORD[c.verdict]} · ${c.act || ACT[c.chosen]} · ${STREET[c.street]}`;
-    $("#sheet-body").innerHTML = `<p class="c-exp">${esc(c.why)}</p>${c.best ? `<p class="c-exp">Besser: <b>${esc(c.best)}</b></p>` : ""}${explainHTML(c.explain, c.tags)}${factsHTML(c.facts)}${old ? "" : '<button id="c-copy">Für KI kopieren</button>'}`;
+    $("#sheet").classList.add("full");
+    $("#sheet-body").innerHTML = `<p class="c-exp">${esc(c.why)}</p>${c.best ? `<p class="c-exp">Besser: <b>${esc(c.best)}</b></p>` : ""}${explainHTML(c.explain, c.tags)}${factsHTML(plainSeats(c.facts, c.rules))}${rulesHTML(c.rules)}${old ? "" : '<button id="c-copy">Für KI kopieren</button>'}`;
     if ($("#c-copy")) $("#c-copy").onclick = (e) => copyVerdict(c, e.currentTarget);
     $("#sheet").classList.remove("hidden");
     $("#sheet .box").scrollTop = 0;
