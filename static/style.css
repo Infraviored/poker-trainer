@@ -231,6 +231,8 @@ svg.chart{width:100%;height:120px;background:#11141b;border:1px solid var(--line
 #coachbox .c-why{font-size:15px;margin-top:2px}
 #coachbox .c-best{font-size:14px;margin-top:2px}
 .c-exp{margin:8px 0 0;font-size:14px;line-height:1.45}
+#actions .act.side{flex:0 1 auto;min-width:0;padding-inline:14px}
+#actions .act.side.hidden{display:none}
 #newver{display:block;width:100%;padding:10px;margin-bottom:6px;border-color:var(--accent)}
 table.facts{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}
 table.facts td{padding:3px 0;border-top:1px solid var(--line)}

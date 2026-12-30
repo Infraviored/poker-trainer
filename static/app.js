@@ -101,6 +101,7 @@
     $("#btn-check").disabled = over || !legal;
     $("#btn-raise").disabled = over || !legal || !legal.raise;
     $("#btn-next").classList.toggle("hidden", !over);
+    updateSaveButtons();
     ["#btn-fold", "#btn-check", "#btn-raise"].forEach(id => $(id).classList.toggle("hidden", over));
     $("#sizing").style.visibility = (over || !legal || !legal.raise) ? "hidden" : "visible";
     if (legal && !over) {
@@ -211,6 +212,62 @@
   const fold = () => act("fold");
   const check = () => act(S && S.legal && S.legal.call ? "call" : "check");
   const raise = () => act("raise", sizingBB);
+  // ------------------------------------------------------------ remembered hands, to paste into an AI chat
+  const SAVED_KEY = "pt_saved_hands";
+  let saved = [], copied = false;
+  try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || []; } catch (e) { saved = []; }
+  const storeSaved = () => { try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* kept for this visit only */ } };
+  const savedIndex = () => saved.findIndex(h => S && h.nr === S.hand_id);
+  function updateSaveButtons() {
+    const over = !!(S && S.over);
+    $("#btn-save").classList.toggle("hidden", !over || !S.hand_id);
+    $("#btn-save").textContent = savedIndex() < 0 ? "Merken" : "Gemerkt ✓";
+    $("#btn-copy").classList.toggle("hidden", !over || !saved.length);
+    $("#btn-copy").textContent = copied ? `Kopiert ✓` : `Kopieren (${saved.length})`;
+  }
+  function handForAI(id, h) {
+    const raw = h.raw, chips = (x) => Math.round(x / raw.bb * 10) / 10;
+    const show = (ints) => cardsFromInts(ints).map(c => (c[0] === "T" ? "10" : c[0]) + SUIT[c[1]]);
+    const hero = raw.seats.find(s => s.is_hero);
+    const actions = {};
+    raw.actions.forEach(a => {
+      const s = raw.seats[a.seat];
+      const amount = a.type === "call" ? ` ${chips(a.amount)}` : a.to && (a.type === "bet" || a.type === "raise") ? ` auf ${chips(a.to)}` : a.forced && a.amount ? ` ${chips(a.amount)}` : "";
+      (actions[a.street] = actions[a.street] || []).push(`${s.is_hero ? "Ich" : s.name} (${s.position}) ${a.forced ? "Blind" : a.type}${amount}`);
+    });
+    return {
+      nr: id,
+      meine_position: hero.position,
+      meine_karten: show(hero.cards),
+      tischkarten: show(raw.board),
+      spieler: raw.seats.map(s => ({ name: s.is_hero ? "Ich" : s.name, position: s.position, karten: show(s.cards), blatt: s.hand_name || undefined, gefoldet: s.folded, ergebnis_bb: chips(s.net) })),
+      verlauf: actions,
+      bewertung_des_trainers: (h.review.decisions || []).map(d => ({ phase: d.street, meine_aktion: d.chosen, urteil: WORD[d.verdict], warum: d.simple ? d.simple.why : d.text, besser: (d.simple && d.simple.best) || undefined, zahlen: d.simple ? Object.fromEntries(d.simple.facts) : undefined })),
+    };
+  }
+  async function toggleSave() {
+    if (!S || !S.over || !S.hand_id) return;
+    const i = savedIndex();
+    if (i >= 0) saved.splice(i, 1);
+    else saved.push(handForAI(S.hand_id, await api("/api/hand/" + S.hand_id)));
+    copied = false; storeSaved(); updateSaveButtons();
+  }
+  async function copySaved() {
+    if (copied) {  // second tap: start a fresh list
+      if (confirm(`Gemerkte Hände (${saved.length}) aus der Liste löschen?`)) { saved = []; storeSaved(); }
+      copied = false; updateSaveButtons(); return;
+    }
+    const text = JSON.stringify({ frage: "Erkläre mir diese Texas-Hold'em-Hände in einfachen Worten: Was war gut, was schlecht, was wäre besser gewesen? Alle Beträge in Big Blinds. Die Gegnerkarten habe ich erst nach der Hand gesehen.", haende: saved }, null, 1);
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+      const ok = document.execCommand("copy"); t.remove();
+      if (!ok) { alert("Kopieren hat der Browser nicht erlaubt."); return; }
+    }
+    copied = true; updateSaveButtons();
+  }
+  $("#btn-save").onclick = toggleSave; $("#btn-copy").onclick = copySaved;
+
   // a tab left open keeps running the old page: offer a reload once a newer one is published
   async function checkVersion() {
     if (!window.PT_BUILD || $("#newver")) return;
